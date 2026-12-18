@@ -1,0 +1,58 @@
+# Tower Clear – Projekt-Log
+
+## Konzept
+Comic-Koop-Shooter für 1–2 Spieler (online). Ihr wacht in Unterhosen im Penthouse des
+MegaCorp-Towers auf (Stockwerk 10) und kämpft euch Stockwerk für Stockwerk nach unten
+bis zur Lobby (Stockwerk 0), wo der Boss „Der CEO“ wartet.
+
+- Start ohne Waffe (nur Fäuste). Waffen, Munition, Donuts (Leben) und Westen (Rüstung) liegen herum.
+- Jedes Stockwerk wird zufällig erzeugt (Räume, Türen, Deckung).
+- Treppe nach unten öffnet sich, wenn alle Gegner besiegt sind. Alle lebenden Spieler müssen auf die Treppe.
+- Gegner werden mit jedem Stockwerk stärker und zahlreicher; neue Gegnertypen kommen dazu.
+- Liegt ein Spieler am Boden, kann der Partner ihn wiederbeleben (30 s Zeit). Liegen alle → Stockwerk neu starten.
+
+## Entscheidungen (2026-12-18)
+| Thema | Entscheidung | Grund |
+|---|---|---|
+| Plattform | Browser-Spiel (HTML5/JavaScript) | keine Installation, Freund braucht nur einen Link |
+| Grafik | Three.js, 3D Third-Person, Toon-Shading mit schwarzen Umrissen | Comic-Look ohne Grafik-Assets |
+| Online | PeerJS (WebRTC, Peer-to-Peer), Einladungscode/Link | kein eigener Server, keine Portfreigabe |
+| Netzmodell | Host simuliert Gegner/Projektile/Pickups; jeder Spieler steuert seine Figur selbst | flüssige Steuerung, Koop braucht keinen Cheat-Schutz |
+| Gameplay-Ebene | Spiellogik auf 2D-Gitter (XZ), Darstellung 3D | einfach, robust, gute Performance |
+| Steuerung | Controller zuerst (Xbox-Layout), Maus/Tastatur als Ausweich | Wunsch |
+| Build | Vite | schneller Dev-Server, statischer Build für Hosting |
+
+## Klassen
+- **Bollwerk** (150 HP, langsamer): RB *Schildwand* (Energiewand blockiert Gegner und Gegnerkugeln, eigene Schüsse gehen durch), LB *Schildstoß* (Kegel-Stoß, Schaden, Betäubung).
+- **Techniker** (100 HP, schneller, belebt schneller wieder): RB *Geschütz* (automatisches Turret), LB *Heilpaket* (Heilzone, belebt auch Partner am Boden).
+
+## Gegner
+Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, explodiert) ab St. 7 · Brocken (Tank, Stampfer) ab St. 5 · Der CEO (Boss, Lobby).
+
+## Steuerung
+| Aktion | Controller | Tastatur/Maus |
+|---|---|---|
+| Laufen | linker Stick | WASD |
+| Kamera/Zielen | rechter Stick | Maus |
+| Schießen | RT | linke Maustaste |
+| Anvisieren (Zoom) | LT | rechte Maustaste |
+| Fähigkeit 1 / 2 | RB / LB | E / Q |
+| Ausweichrolle | A | Leertaste |
+| Nahkampf | B | V |
+| Aufheben / Wiederbeleben (halten) | X | F |
+| Waffe wechseln | Y | R / Mausrad |
+| Pause | Start | Esc |
+
+## Starten / Spielen
+- Lokal: `npm install` (einmalig), dann `npm run dev` → http://localhost:5173
+- Für den Freund online: `npm run build` → Ordner `dist/` irgendwo statisch hosten
+  (z. B. itch.io als HTML5-Spiel, Netlify Drop, GitHub Pages). Beide öffnen denselben Link.
+- Host klickt „Online hosten“ → Code/Link an Freund schicken → Freund „Online beitreten“.
+- Verbindung: PeerJS-Cloud nur zur Vermittlung, Spiel läuft direkt P2P. Bei sehr strengen
+  Firewalls/Mobilfunk-NAT kann die Verbindung scheitern (dann bräuchte man einen TURN-Server).
+
+## Log
+- 2026-12-18: Projekt angelegt (Vite + three + peerjs), erste spielbare Version.
+- 2026-12-18: Getestet im Browser (Solo + Online mit 2 Tabs): Bewegung, Aufheben, Schießen, Fähigkeiten,
+  Gegner-KI/Pfadfindung, Wiederbeleben online, synchroner Stockwerkwechsel, Boss-Stockwerk. ~60 FPS.
+  Nicht getestet: echter Controller (Gamepad-API), Verbindung über zwei verschiedene Internetanschlüsse.

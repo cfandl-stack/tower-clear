@@ -1,0 +1,1017 @@
+import * as THREE from 'three';
+import { CELL, TOP_FLOOR, WEAPONS, ENEMY_TYPES, NET_RATE, PLAYER_R, BUTTONS, clamp, r2, lerpAngle } from './config.js';
+import { RNG } from './rng.js';
+import { Level, pushOutOfBox } from './level.js';
+import { Player } from './player.js';
+import { Enemy, enemyAI } from './enemies.js';
+import { FX } from './fx.js';
+import { makePickupModel, makeTurretModel, makeShieldWallModel, makeHealZoneModel, makeProjectileModel } from './models.js';
+import { makeCity, makeTower, makeClouds } from './city.js';
+import { sfx } from './audio.js';
+
+const HIT_WORDS = ['BAM!', 'POW!', 'ZACK!', 'PENG!', 'WUMM!', 'KLATSCH!'];
+const KO_WORDS = ['K.O.!', 'GEFEUERT!', 'ADIEU!', 'ZACK!'];
+
+export class Game {
+  constructor({ net, isHost, classes, hud, input, onEnd, onQuit }) {
+    this.net = net; this.isHost = isHost; this.online = !!net;
+    this.localId = isHost ? 0 : 1;
+    this.hud = hud; this.input = input; this.onEnd = onEnd; this.onQuit = onQuit;
+    this.idPrefix = isHost ? 'h' : 'c';
+    this.nextId = 1;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x8fd3ff);
+    this.scene.fog = new THREE.Fog(0x8fd3ff, 80, 420);
+    this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 900);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6a7a99, 1.7));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5);
+    sun.position.set(40, 80, 25);
+    this.scene.add(sun);
+    this.city = makeCity(); this.scene.add(this.city);
+    this.tower = makeTower(); this.scene.add(this.tower);
+    this.scene.add(makeClouds());
+    this.fx = new FX(this.scene);
+
+    this.players = classes.map((c, i) => new Player(i, c, i === this.localId, this.scene));
+    this.local = this.players[this.localId];
+    this.partner = this.players.find((p) => p !== this.local) || null;
+
+    this.enemies = new Map(); this.projectiles = new Map(); this.pickups = new Map();
+    this.walls = new Map(); this.turrets = new Map(); this.healZones = new Map();
+    this.floor = TOP_FLOOR; this.level = null; this.flow = null; this.flowTimer = 0;
+    this.exitOpen = false; this.enemiesLeft = 0; this.bossFrac = null;
+    this.time = 0; this.failTimer = -1; this.exitTimer = 0; this.netTimer = 0;
+    this.ended = false; this.paused = false; this.loaded = false;
+    this.camYaw = Math.PI / 4; this.camPitch = 0.15; this.aimBlend = 0;
+    this.camPos = new THREE.Vector3();
+    this.prompt = ''; this.reviveProg = 0;
+    this.startTime = performance.now();
+
+    if (isHost) this.startFloor(TOP_FLOOR);
+    else this.hud.toast('Warte auf den Host...', 3);
+  }
+
+  send(t, d) { if (this.net) this.net.send(t, d); }
+  newId() { return this.idPrefix + this.nextId++; }
+
+  // =====================================================================
+  // Stockwerke
+  // =====================================================================
+  startFloor(floor, restart = false) {
+    const seed = restart ? this.floorSeed : (Math.random() * 1e9) | 0;
+    this.loadFloor(floor, seed, restart);
+    const rng = new RNG(seed ^ 0x5bd1e995);
+    this.spawnFloorEnemies(rng);
+    const list = this.spawnFloorPickups(rng);
+    this.send('floor', { floor, seed, restart, pickups: list });
+  }
+
+  loadFloor(floor, seed, restart) {
+    this.clearEntities();
+    if (this.level) this.level.dispose();
+    this.floor = floor; this.floorSeed = seed;
+    this.level = new Level(floor, seed);
+    this.scene.add(this.level.group);
+    const h = floor === 0 ? 0.6 : floor * 4.2 + 18;
+    this.city.position.y = -h;
+    this.tower.scale.y = h; this.tower.position.y = -h / 2 - 0.02;
+    this.exitOpen = false; this.failTimer = -1; this.exitTimer = 0; this.bossFrac = null;
+    this.level.setExitOpen(false);
+    for (const p of this.players) p.onFloorStart(restart, this.level.spawn[p.id]);
+    this.camYaw = Math.PI / 4; this.camPitch = 0.15;
+    this.flow = null; this.flowTimer = 0;
+    this.loaded = true;
+    this.hud.transition(floor);
+    if (restart) this.hud.toast('Nochmal! Stockwerk neu gestartet', 2.5);
+    sfx.floor();
+  }
+
+  clearEntities() {
+    for (const e of this.enemies.values()) e.dispose(this.scene);
+    for (const m of [this.projectiles, this.pickups, this.walls, this.turrets, this.healZones]) {
+      for (const o of m.values()) this.scene.remove(o.mesh);
+      m.clear();
+    }
+    this.enemies.clear();
+  }
+
+  spawnFloorEnemies(rng) {
+    const L = this.level, d = TOP_FLOOR - this.floor, np = this.players.length;
+    const scale = { hp: (1 + 0.12 * d) * (np === 2 ? 1.15 : 1), dmg: 1 + 0.08 * d };
+    this.enemyScale = scale;
+    const cells = rng.shuffle(L.freeCells.filter(([x, z]) => L.startDist[L.idx(x, z)] >= 8));
+    const pos = (c) => [(c[0] + 0.5) * CELL + rng.range(-0.4, 0.4), (c[1] + 0.5) * CELL + rng.range(-0.4, 0.4)];
+    if (this.floor === 0) {
+      this.addEnemy('boss', L.center.x, L.center.z, { hp: scale.hp * (np === 2 ? 1.4 : 1), dmg: scale.dmg });
+      for (let i = 0; i < 4 && i < cells.length; i++) this.addEnemy('guard', ...pos(cells[i]), scale);
+      return;
+    }
+    const count = this.floor === TOP_FLOOR ? (np === 2 ? 4 : 3) : Math.round((3 + d * 1.7) * (np === 2 ? 1.45 : 1));
+    const weights = { grunt: 5, guard: d >= 1 ? 3 + d * 0.3 : 0, bomber: d >= 3 ? 2 : 0, brute: d >= 5 ? 0.8 + (d - 5) * 0.35 : 0 };
+    const total = Object.values(weights).reduce((a, b) => a + b, 0);
+    for (let i = 0; i < count && i < cells.length; i++) {
+      let r = rng.next() * total, type = 'grunt';
+      for (const [k, w] of Object.entries(weights)) { if ((r -= w) <= 0) { type = k; break; } }
+      this.addEnemy(type, ...pos(cells[i]), scale);
+    }
+  }
+
+  addEnemy(type, x, z, scale, alert = false) {
+    const id = this.newId();
+    const e = new Enemy(id, type, x, z, scale, this.scene);
+    e.alert = alert;
+    this.enemies.set(id, e);
+    this.enemiesLeft = this.enemies.size;
+    return e;
+  }
+
+  spawnFloorPickups(rng) {
+    const L = this.level, d = TOP_FLOOR - this.floor, np = this.players.length;
+    const used = new Set();
+    const list = [];
+    const place = (kind, w, minD, maxD) => {
+      let cands = L.freeCells.filter(([x, z]) => { const i = L.idx(x, z), sd = L.startDist[i]; return sd >= minD && sd <= maxD && !used.has(i); });
+      if (!cands.length) cands = L.freeCells.filter(([x, z]) => !used.has(L.idx(x, z)) && L.startDist[L.idx(x, z)] >= 2);
+      if (!cands.length) return;
+      const [x, z] = rng.pick(cands);
+      used.add(L.idx(x, z));
+      const data = { id: this.newId(), kind, w, x: (x + 0.5) * CELL, z: (z + 0.5) * CELL };
+      list.push(data);
+      this.createPickup(data);
+    };
+    if (this.floor === TOP_FLOOR) {
+      place('weapon', 'pistol', 3, 9);
+      if (np === 2) place('weapon', 'pistol', 3, 12);
+      place('health', null, 6, 40);
+    } else if (this.floor === 0) {
+      for (let i = 0; i < 4; i++) place('ammo', null, 2, 60);
+      for (let i = 0; i < 3; i++) place('health', null, 2, 60);
+      for (let i = 0; i < 2; i++) place('armor', null, 2, 60);
+      place('weapon', 'rocket', 2, 20);
+    } else {
+      const pool = d <= 2 ? ['pistol', 'smg'] : d <= 5 ? ['smg', 'shotgun', 'rifle'] : ['shotgun', 'rifle', 'rocket', 'smg'];
+      const nw = 1 + (np === 2 ? 1 : 0) + (rng.chance(0.4) ? 1 : 0);
+      for (let i = 0; i < nw; i++) place('weapon', rng.pick(pool), 3, 60);
+      for (let i = 0; i < 2 + Math.floor(d / 2); i++) place('ammo', null, 2, 60);
+      for (let i = 0; i < 1 + (d > 3 ? 1 : 0); i++) place('health', null, 4, 60);
+      if (d >= 1 && rng.chance(0.7)) place('armor', null, 4, 60);
+    }
+    return list;
+  }
+
+  // =====================================================================
+  // Hauptschleife
+  // =====================================================================
+  update(dt) {
+    if (this.ended) return;
+    this.time += dt;
+    if (this.loaded) {
+      this.updateLocalPlayer(dt);
+      if (this.isHost) this.hostUpdate(dt);
+      this.updateProjectiles(dt);
+      this.updateWorldObjects(dt);
+    }
+    for (const p of this.players) p.updateVisual(dt);
+    for (const e of this.enemies.values()) e.updateVisual(dt, this.isHost, this.time);
+    this.fx.update(dt);
+    if (this.loaded) this.updateCamera(dt);
+    if (this.net) {
+      this.netTimer -= dt;
+      if (this.netTimer <= 0) { this.netTimer = NET_RATE; this.sendState(); }
+    }
+    this.hud.update(this, dt);
+  }
+
+  sendState() {
+    if (this.isHost) {
+      const e = [];
+      for (const en of this.enemies.values()) e.push([en.id, en.ti, r2(en.x), r2(en.z), r2(en.rot), r2(en.hpFrac), en.flags]);
+      this.send('snap', { e, p: this.local.serialize(), left: this.enemiesLeft, open: this.exitOpen, b: this.bossFrac });
+    } else {
+      this.send('state', this.local.serialize());
+    }
+  }
+
+  // ---------- Lokaler Spieler ----------
+  updateLocalPlayer(dt) {
+    const p = this.local, inp = this.input, s = inp.cur;
+    const paused = this.paused;
+    if (!paused) {
+      const sens = p.aiming ? 0.55 : 1;
+      this.camYaw -= s.lookX * sens;
+      this.camPitch = clamp(this.camPitch + s.lookY * sens, -0.3, 0.6);
+    }
+    p.cd1 = Math.max(0, p.cd1 - dt); p.cd2 = Math.max(0, p.cd2 - dt);
+    p.fireCd -= dt; p.meleeCd -= dt; p.dodgeCd -= dt; p.dodgeT = Math.max(0, p.dodgeT - dt);
+    this.prompt = '';
+    if (p.dead) { p.moving = false; this.reviveProg = 0; return; }
+
+    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)], r = [-f[1], f[0]];
+    let mx = 0, mz = 0;
+    if (!paused) { mx = f[0] * s.moveY + r[0] * s.moveX; mz = f[1] * s.moveY + r[1] * s.moveX; }
+    const mlen = Math.hypot(mx, mz);
+    p.aiming = !paused && !p.downed && s.aim;
+    let speed = p.cls.speed * (p.aiming ? 0.6 : 1) * (p.downed ? 0.22 : 1);
+    if (p.dodgeT > 0) { mx = p.dodgeDir[0]; mz = p.dodgeDir[1]; speed = 16; }
+    else if (!paused && !p.downed && inp.pressed('dodge') && p.dodgeCd <= 0) {
+      const dir = mlen > 0.1 ? [mx / mlen, mz / mlen] : f;
+      p.dodgeDir = dir; p.dodgeT = 0.26; p.dodgeCd = 0.9;
+      mx = dir[0]; mz = dir[1]; speed = 16;
+      sfx.dodge();
+    }
+    p.x += mx * speed * dt; p.z += mz * speed * dt;
+    p.moving = mlen > 0.1 || p.dodgeT > 0;
+    this.level.collideCircle(p, PLAYER_R);
+    for (const e of this.enemies.values()) {
+      const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz), min = e.r + PLAYER_R;
+      if (d < min && d > 0.001) { p.x += (dx / d) * (min - d) * 0.6; p.z += (dz / d) * (min - d) * 0.6; }
+    }
+    this.level.collideCircle(p, PLAYER_R);
+
+    const shooting = (s.fire || p.firingT > 0) && !p.downed;
+    if ((p.aiming || shooting) && !paused) p.yaw = lerpAngle(p.yaw, this.camYaw, 1 - Math.exp(-25 * dt));
+    else if (p.moving) p.yaw = lerpAngle(p.yaw, Math.atan2(mx, mz), 1 - Math.exp(-12 * dt));
+
+    this.healZoneEffects(dt);
+    if (paused) return;
+
+    if (p.downed) {
+      p.bleed -= dt;
+      if (p.bleed <= 0) {
+        p.downed = false; p.dead = true;
+        this.hud.toast(this.partner ? 'Ausgeschieden! Dein Partner muss es allein schaffen.' : 'Ausgeschieden!', 3);
+      }
+      return;
+    }
+
+    if (inp.pressed('swap') && p.weapons.length > 1) { p.cur = (p.cur + 1) % p.weapons.length; p.fireCd = Math.max(p.fireCd, 0.15); sfx.click(); }
+    if (s.fire && p.fireCd <= 0) this.fireWeapon(p, p.weapon);
+    if (inp.pressed('melee') && p.meleeCd <= 0) this.doMelee(p);
+    if (inp.pressed('a1') && p.cd1 <= 0) this.useAbility(1);
+    if (inp.pressed('a2') && p.cd2 <= 0) this.useAbility(2);
+    this.handleInteract(dt);
+  }
+
+  btn(name) { return (this.input.usingGamepad ? BUTTONS.pad : BUTTONS.key)[name]; }
+
+  computeAim(p) {
+    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)], r = [-f[1], f[0]];
+    const cx = this.camPos.x, cz = this.camPos.z;
+    const t0 = Math.max(0, (p.x - cx) * f[0] + (p.z - cz) * f[1]);
+    const ox = cx + f[0] * t0, oz = cz + f[1] * t0;
+    const hit = this.raycastShot(ox, oz, f[0], f[1], 80);
+    const tx = ox + f[0] * hit.t, tz = oz + f[1] * hit.t;
+    let mx = p.x + f[0] * 0.5 + r[0] * 0.3, mz = p.z + f[1] * 0.5 + r[1] * 0.3;
+    if (this.level.solidAt(mx, mz)) { mx = p.x; mz = p.z; }
+    let dx = tx - mx, dz = tz - mz;
+    const L = Math.hypot(dx, dz);
+    if (L < 1.5) { dx = f[0]; dz = f[1]; } else { dx /= L; dz /= L; }
+    if (this.input.usingGamepad) {
+      let best = null, bestAng = p.aiming ? 0.12 : 0.085;
+      for (const e of this.enemies.values()) {
+        const ex = e.x - mx, ez = e.z - mz, d = Math.hypot(ex, ez);
+        if (d > 40 || d < 0.5) continue;
+        const ang = Math.acos(clamp((ex * dx + ez * dz) / d, -1, 1)) - Math.atan(e.r / d) * 0.5;
+        if (ang < bestAng && this.level.los(mx, mz, e.x, e.z)) { best = e; bestAng = ang; }
+      }
+      if (best) { const ex = best.x - mx, ez = best.z - mz, d = Math.hypot(ex, ez); dx = ex / d; dz = ez / d; }
+    }
+    return { mx, mz, dx, dz };
+  }
+
+  raycastShot(ox, oz, dx, dz, max) {
+    let t = this.level.raycast(ox, oz, dx, dz, max);
+    let enemy = null;
+    for (const e of this.enemies.values()) {
+      const R = e.r + 0.15;
+      const fx = ox - e.x, fz = oz - e.z;
+      const b = fx * dx + fz * dz, c = fx * fx + fz * fz - R * R;
+      const disc = b * b - c;
+      if (disc < 0) continue;
+      let te = -b - Math.sqrt(disc);
+      if (te < 0) { if (c < 0) te = 0; else continue; }
+      if (te < t) { t = te; enemy = e; }
+    }
+    return { t, enemy };
+  }
+
+  fireWeapon(p, w) {
+    if (w.melee) { if (p.meleeCd <= 0) this.doMelee(p); return; }
+    const ammo = p.ammo[w.id] || 0;
+    if (ammo <= 0) {
+      p.fireCd = 0.35; sfx.click();
+      this.hud.toast(`Keine Munition! [${this.btn('swap')}] Waffe wechseln`, 1.2);
+      return;
+    }
+    p.ammo[w.id] = ammo - 1;
+    p.fireCd = 1 / w.rate;
+    p.firingT = 0.15;
+    const aim = this.computeAim(p);
+    const muzzle = new THREE.Vector3(aim.mx, 1.4, aim.mz);
+    this.fx.flash(muzzle, w.id === 'shotgun' || w.id === 'rocket' ? 0.9 : 0.55);
+    sfx.shot(w.id);
+    this.fx.shake = Math.min(1, this.fx.shake + (w.id === 'rocket' ? 0.25 : w.id === 'shotgun' ? 0.15 : 0.04));
+    if (w.projectile) {
+      this.fireRocket(aim.mx, aim.mz, aim.dx, aim.dz, p.id);
+      return;
+    }
+    const ends = [];
+    const end = new THREE.Vector3();
+    for (let i = 0; i < w.pellets; i++) {
+      const spread = w.spread * (p.aiming ? 0.45 : 1) * (p.moving ? 1.25 : 1);
+      const a = Math.atan2(aim.dx, aim.dz) + (Math.random() - 0.5) * 2 * spread;
+      const dx = Math.sin(a), dz = Math.cos(a);
+      const hit = this.raycastShot(aim.mx, aim.mz, dx, dz, 70);
+      const ex = aim.mx + dx * hit.t, ez = aim.mz + dz * hit.t;
+      ends.push([r2(ex), r2(ez)]);
+      end.set(ex, 1.2, ez);
+      this.fx.tracer(muzzle, end);
+      if (hit.enemy) this.hitEnemyLocal(hit.enemy, w.dmg, dx * w.knock, dz * w.knock, 0, ex, ez);
+      else if (hit.t < 70) this.fx.sparks(ex, 1.2, ez, 0xdddddd, 2, 3);
+    }
+    this.send('shot', { x: r2(aim.mx), z: r2(aim.mz), e: ends, w: w.id });
+  }
+
+  hitEnemyLocal(e, dmg, kx, kz, stun, hx, hz) {
+    e.flash = 0.1;
+    const big = dmg >= 15;
+    this.fx.number(dmg, hx, 2.2, hz, big ? '#ffd60a' : '#ffffff');
+    if (Math.random() < (big ? 0.3 : 0.1)) this.fx.text(HIT_WORDS[(Math.random() * HIT_WORDS.length) | 0], hx, 2.6, hz, { burst: '#ffffff', color: '#e63946', scale: 1.1, life: 0.6 });
+    this.fx.sparks(hx, 1.3, hz, 0xffd60a, 3, 4);
+    this.hud.hit(e.hp - dmg <= 0);
+    sfx.hit();
+    if (this.isHost) this.damageEnemy(e.id, dmg, kx, kz, stun, this.localId);
+    else this.send('hit', { id: e.id, d: dmg, kx: r2(kx), kz: r2(kz), s: stun });
+  }
+
+  fireRocket(x, z, dx, dz, by) {
+    const data = { x, z, vx: dx * 22, vz: dz * 22, o: 'p', k: 'rocket', dmg: WEAPONS.rocket.dmg, r: 0.3, by };
+    if (this.isHost) this.spawnProjectile(data);
+    else this.send('rocket', data);
+  }
+
+  doMelee(p) {
+    p.meleeCd = 1 / WEAPONS.fists.rate;
+    p.punchT = 0.18;
+    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)];
+    p.yaw = this.camYaw;
+    const dmg = WEAPONS.fists.dmg * p.cls.meleeMul;
+    let any = false;
+    for (const e of [...this.enemies.values()]) {
+      const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz);
+      if (d > WEAPONS.fists.range + e.r || d < 0.01) continue;
+      if ((dx * f[0] + dz * f[1]) / d < 0.5) continue;
+      any = true;
+      this.hitEnemyLocal(e, dmg, (dx / d) * WEAPONS.fists.knock, (dz / d) * WEAPONS.fists.knock, 0.25, e.x, e.z);
+    }
+    if (any) { sfx.punch(); this.fx.text(Math.random() < 0.5 ? 'WUMMS!' : 'BATSCH!', p.x + f[0] * 1.5, 2.4, p.z + f[1] * 1.5, { burst: '#ffd60a', color: '#e63946', scale: 1.2, life: 0.5 }); }
+    else sfx.dodge();
+    this.send('punch', {});
+  }
+
+  useAbility(n) {
+    const p = this.local, c = p.clsId;
+    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)];
+    p.yaw = this.camYaw;
+    sfx.ability();
+    if (c === 'bollwerk' && n === 1) {
+      const alongX = Math.abs(f[1]) >= Math.abs(f[0]);
+      const data = { id: this.newId(), x: r2(p.x + f[0] * 2.2), z: r2(p.z + f[1] * 2.2), hx: alongX ? 2.4 : 0.3, hz: alongX ? 0.3 : 2.4, dur: 9 };
+      this.createWall(data); this.send('wall', data);
+      p.cd1 = p.cls.a1.cd;
+    } else if (c === 'bollwerk' && n === 2) {
+      const d = TOP_FLOOR - this.floor;
+      for (const e of [...this.enemies.values()]) {
+        const dx = e.x - p.x, dz = e.z - p.z, dist = Math.hypot(dx, dz);
+        if (dist > 4.8 + e.r || dist < 0.01) continue;
+        if ((dx * f[0] + dz * f[1]) / dist < 0.64) continue;
+        this.hitEnemyLocal(e, 30 + d * 4, (dx / dist) * 18, (dz / dist) * 18, 1.3, e.x, e.z);
+      }
+      const fxd = { k: 'ring', x: r2(p.x + f[0] * 1.5), z: r2(p.z + f[1] * 1.5), r: 4.5, c: 0x4cc9ff };
+      this.playFx(fxd); this.send('fx', fxd);
+      const t = { k: 'text', x: fxd.x, z: fxd.z, w: 'SCHILDSTOSS!', c: '#4cc9ff' };
+      this.playFx(t); this.send('fx', t);
+      p.cd2 = p.cls.a2.cd;
+    } else if (c === 'techniker' && n === 1) {
+      let x = p.x + f[0] * 1.4, z = p.z + f[1] * 1.4;
+      if (this.level.solidAt(x, z)) { x = p.x; z = p.z; }
+      const data = { id: this.newId(), x: r2(x), z: r2(z), dur: 16, owner: p.id };
+      this.createTurret(data); this.send('turret', data);
+      p.cd1 = p.cls.a1.cd;
+    } else if (c === 'techniker' && n === 2) {
+      const dist = Math.max(0, Math.min(5, this.level.raycast(p.x, p.z, f[0], f[1], 6) - 0.8));
+      const data = { id: this.newId(), x: r2(p.x + f[0] * dist), z: r2(p.z + f[1] * dist), dur: 7, r: 3.5 };
+      this.createHealZone(data); this.send('heal', data);
+      p.cd2 = p.cls.a2.cd;
+    }
+  }
+
+  handleInteract(dt) {
+    const p = this.local, s = this.input.cur, q = this.partner;
+    if (q && q.downed && !q.dead && Math.hypot(q.x - p.x, q.z - p.z) < 2.4) {
+      this.prompt = `[${this.btn('interact')}] halten: Partner wiederbeleben`;
+      if (s.interact) {
+        this.reviveProg += dt / p.cls.reviveTime;
+        if (this.reviveProg >= 1) {
+          this.reviveProg = 0;
+          this.send('revive', {});
+          q.downed = false;
+          sfx.revive();
+          this.fx.text('AUF GEHT\'S!', q.x, 2.6, q.z, { color: '#52ff8a', burst: '#ffffff', scale: 1.5 });
+        }
+      } else this.reviveProg = 0;
+      return;
+    }
+    this.reviveProg = 0;
+    let cand = null, nd = 1.8;
+    for (const pk of this.pickups.values()) {
+      const d = Math.hypot(pk.x - p.x, pk.z - p.z);
+      if (d > 1.8) continue;
+      const k = pk.data.kind;
+      if (k === 'health' && p.hp < p.maxHp) this.requestTake(pk);
+      else if (k === 'armor' && p.armor < 100) this.requestTake(pk);
+      else if (k === 'ammo' && p.weapons.some((w) => w !== 'fists' && (p.ammo[w] || 0) < WEAPONS[w].max)) this.requestTake(pk);
+      else if (k === 'weapon') {
+        if (p.weapons.includes(pk.data.w)) { if ((p.ammo[pk.data.w] || 0) < WEAPONS[pk.data.w].max) this.requestTake(pk); }
+        else if (d < nd) { nd = d; cand = pk; }
+      }
+    }
+    if (cand) {
+      const w = WEAPONS[cand.data.w];
+      const replace = p.weapons.length >= 3 ? ` (ersetzt ${WEAPONS[p.weapons[p.cur === 0 ? 1 : p.cur]].name})` : '';
+      this.prompt = `[${this.btn('interact')}] ${w.name} aufheben${replace}`;
+      if (this.input.pressed('interact')) this.requestTake(cand);
+    }
+  }
+
+  requestTake(pk) {
+    if (pk.pending > this.time) return;
+    pk.pending = this.time + 1;
+    if (this.isHost) this.takePickup(pk.id, this.localId);
+    else this.send('reqPickup', { id: pk.id });
+  }
+
+  applyPickup(d) {
+    const p = this.local;
+    if (d.kind === 'weapon') {
+      const w = WEAPONS[d.w];
+      const add = d.ammo ?? w.ammo;
+      if (!p.weapons.includes(d.w)) {
+        if (p.weapons.length < 3) { p.weapons.push(d.w); p.cur = p.weapons.length - 1; }
+        else {
+          const slot = p.cur === 0 ? 1 : p.cur;
+          const old = p.weapons[slot];
+          this.dropWeapon(old, p.ammo[old] || 0, p.x, p.z);
+          delete p.ammo[old];
+          p.weapons[slot] = d.w; p.cur = slot;
+        }
+        this.hud.toast(`${w.name}!`, 1.5);
+        this.fx.text(w.name.toUpperCase() + '!', p.x, 2.8, p.z, { color: '#ffd60a', scale: 1.2 });
+      }
+      p.ammo[d.w] = Math.min(w.max, (p.ammo[d.w] || 0) + add);
+    } else if (d.kind === 'ammo') {
+      for (const id of p.weapons) if (id !== 'fists') p.ammo[id] = Math.min(WEAPONS[id].max, (p.ammo[id] || 0) + Math.ceil(WEAPONS[id].max * 0.35));
+      this.fx.text('MUNI!', p.x, 2.6, p.z, { color: '#8ac926', scale: 1 });
+    } else if (d.kind === 'health') {
+      p.hp = Math.min(p.maxHp, p.hp + 40);
+      this.fx.text('LECKER!', p.x, 2.6, p.z, { color: '#ff6fb5', scale: 1.1 });
+    } else if (d.kind === 'armor') {
+      p.armor = Math.min(100, p.armor + 50);
+      this.fx.text('WESTE!', p.x, 2.6, p.z, { color: '#5b8cff', scale: 1.1 });
+    }
+    sfx.pickup();
+  }
+
+  dropWeapon(w, ammo, x, z) {
+    if (ammo <= 0) return;
+    const data = { kind: 'weapon', w, ammo, x: r2(x + 0.6), z: r2(z + 0.6) };
+    if (this.isHost) this.spawnPickup(data);
+    else this.send('reqDrop', data);
+  }
+
+  healZoneEffects(dt) {
+    const p = this.local;
+    let inZone = false;
+    for (const hz of this.healZones.values()) if (Math.hypot(hz.x - p.x, hz.z - p.z) < hz.r) inZone = true;
+    if (!inZone) { p.healRevive = 0; return; }
+    if (p.downed) {
+      p.healRevive += dt;
+      if (p.healRevive > 1.5) { p.revive(0.4); p.healRevive = 0; sfx.revive(); this.hud.toast('Wiederbelebt!', 1.5); }
+    } else if (!p.dead) p.hp = Math.min(p.maxHp, p.hp + 14 * dt);
+  }
+
+  // ---------- Kamera ----------
+  updateCamera(dt) {
+    const p = this.local;
+    let tx = p.x, tz = p.z;
+    if (p.dead && this.partner && !this.partner.dead) { tx = this.partner.x; tz = this.partner.z; }
+    this.aimBlend += ((p.aiming ? 1 : 0) - this.aimBlend) * (1 - Math.exp(-12 * dt));
+    const k = this.aimBlend;
+    const dist = 5.4 - 2.3 * k, shoulder = 0.95 - 0.15 * k, h = p.downed ? 1.1 : 1.75;
+    const yaw = this.camYaw, pitch = this.camPitch;
+    const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
+    const px = tx + rx * shoulder, pz = tz + rz * shoulder;
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const d3 = new THREE.Vector3(fx * cp, -sp, fz * cp);
+    let cx = px - d3.x * dist, cy = h - d3.y * dist, cz = pz - d3.z * dist;
+    const vx = cx - tx, vz = cz - tz, L = Math.hypot(vx, vz);
+    if (L > 0.01) {
+      const t = this.level.raycast(tx, tz, vx / L, vz / L, L + 0.3, true);
+      if (t < L + 0.3) {
+        const kk = Math.max(0.05, (t - 0.3) / L);
+        cx = tx + vx * kk; cz = tz + vz * kk;
+      }
+    }
+    cy = Math.max(0.4, cy);
+    this.camPos.set(cx, cy, cz);
+    const sh = this.fx.shake * 0.25;
+    this.camera.position.set(cx + (Math.random() - 0.5) * sh, cy + (Math.random() - 0.5) * sh, cz + (Math.random() - 0.5) * sh);
+    this.camera.lookAt(px + d3.x * 20, h + d3.y * 20, pz + d3.z * 20);
+    const fov = 70 - 18 * k;
+    if (Math.abs(this.camera.fov - fov) > 0.05) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+  }
+
+  resize(w, h) { this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
+
+  // =====================================================================
+  // Host: Simulation
+  // =====================================================================
+  hostUpdate(dt) {
+    this.flowTimer -= dt;
+    if (this.flowTimer <= 0) {
+      this.flowTimer = 0.25;
+      const src = this.players.filter((p) => this.isTargetable(p)).map((p) => [Math.floor(p.x / CELL), Math.floor(p.z / CELL)]);
+      this.flow = src.length ? this.level.bfs(src) : null;
+    }
+    for (const e of [...this.enemies.values()]) if (!e.dead) enemyAI(e, this, dt);
+    const arr = [...this.enemies.values()];
+    for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) {
+      const a = arr[i], b = arr[j];
+      const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz), min = a.r + b.r;
+      if (d < min && d > 0.001) {
+        const push = (min - d) / 2, nx = dx / d, nz = dz / d;
+        a.x -= nx * push; a.z -= nz * push; b.x += nx * push; b.z += nz * push;
+      }
+    }
+    const boss = arr.find((e) => e.type === 'boss');
+    this.bossFrac = boss ? Math.max(0, boss.hp / boss.maxHp) : null;
+    this.updateTurretsHost(dt);
+
+    const anyStanding = this.players.some((p) => p.standing);
+    if (!anyStanding && this.failTimer < 0) {
+      this.failTimer = 3;
+      this.broadcastToast('ALLE K.O.! Stockwerk startet neu...', 3);
+    }
+    if (this.failTimer >= 0) {
+      this.failTimer -= dt;
+      if (this.failTimer < 0) this.startFloor(this.floor, true);
+      return;
+    }
+    if (this.exitOpen) {
+      const ex = this.level.exit;
+      const need = this.players.filter((p) => !p.dead);
+      const inZone = need.filter((p) => !p.downed && Math.hypot(p.x - ex.x, p.z - ex.z) < 2.6);
+      if (need.length && inZone.length === need.length) {
+        this.exitTimer += dt;
+        if (this.exitTimer > 0.8) {
+          this.exitTimer = 0;
+          if (this.floor === 0) this.win();
+          else this.startFloor(this.floor - 1);
+        }
+      } else {
+        this.exitTimer = 0;
+        if (inZone.length && !this._waitToast) { this._waitToast = true; this.broadcastToast('Wartet auf euren Partner an der Treppe!', 2); }
+        if (!inZone.length) this._waitToast = false;
+      }
+    }
+  }
+
+  isTargetable(p) { return p.standing; }
+
+  targetFor(e) {
+    let best = null, bd = Infinity;
+    for (const p of this.players) {
+      if (!this.isTargetable(p)) continue;
+      const d = Math.hypot(p.x - e.x, p.z - e.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
+  }
+
+  alertEnemy(e) {
+    e.alert = true;
+    if (Math.random() < 0.35) this.fxAll({ k: 'text', x: e.x, z: e.z, w: Math.random() < 0.5 ? 'HEY!' : 'DA!', c: '#ffffff' });
+    for (const o of this.enemies.values()) if (!o.alert && Math.hypot(o.x - e.x, o.z - e.z) < 9) o.alert = true;
+  }
+
+  pathDir(e, tgt, los, dist, dx, dz) {
+    if (los && dist < 10) return [dx, dz];
+    if (!this.flow) return [dx, dz];
+    return this.level.flowStep(this.flow, e.x, e.z) || [dx, dz];
+  }
+
+  collideEnemy(e) {
+    this.level.collideCircle(e, e.r);
+    for (const w of this.walls.values()) pushOutOfBox(e, e.r, w.x - w.hx, w.z - w.hz, w.x + w.hx, w.z + w.hz);
+    for (const p of this.players) {
+      if (p.dead) continue;
+      const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz), min = e.r + PLAYER_R;
+      if (d < min && d > 0.001) { e.x += (dx / d) * (min - d) * 0.5; e.z += (dz / d) * (min - d) * 0.5; }
+    }
+    this.level.collideCircle(e, e.r);
+  }
+
+  damageEnemy(id, dmg, kx, kz, stun, by) {
+    const e = this.enemies.get(id);
+    if (!e || e.dead) return;
+    e.hp -= dmg;
+    e.vx += kx * e.kb; e.vz += kz * e.kb;
+    if (stun) e.stun = Math.max(e.stun, stun * (e.type === 'boss' ? 0.15 : e.type === 'brute' ? 0.5 : 1));
+    e.flash = 0.1;
+    if (!e.alert) this.alertEnemy(e);
+    if (e.hp <= 0) this.killEnemy(e, by);
+  }
+
+  killEnemy(e, by, silent = false) {
+    if (e.dead) return;
+    e.dead = true;
+    this.enemies.delete(e.id);
+    e.dispose(this.scene);
+    this.onEnemyDied({ id: e.id, x: r2(e.x), z: r2(e.z), by, s: silent });
+    this.send('died', { id: e.id, x: r2(e.x), z: r2(e.z), by, s: silent });
+    if (!silent) {
+      const r = Math.random();
+      if (e.type === 'brute') {
+        const d = TOP_FLOOR - this.floor;
+        const pool = d <= 5 ? ['shotgun', 'rifle'] : ['rifle', 'rocket', 'shotgun'];
+        if (Math.random() < 0.5) this.spawnPickup({ kind: 'weapon', w: pool[(Math.random() * pool.length) | 0], x: r2(e.x), z: r2(e.z) });
+        else this.spawnPickup({ kind: 'ammo', x: r2(e.x), z: r2(e.z) });
+      } else if (e.type !== 'boss' && r < 0.24) {
+        const k = Math.random();
+        this.spawnPickup({ kind: k < 0.55 ? 'ammo' : k < 0.85 ? 'health' : 'armor', x: r2(e.x), z: r2(e.z) });
+      }
+    }
+    if (e.type === 'boss') {
+      for (const o of [...this.enemies.values()]) this.killEnemy(o, null, true);
+      this.broadcastToast('DER CEO IST GEFEUERT! Ab zum Ausgang!', 4);
+    }
+    this.enemiesLeft = this.enemies.size;
+    if (this.enemiesLeft === 0 && !this.exitOpen) this.openExit();
+  }
+
+  onEnemyDied(d) {
+    const e = this.enemies.get(d.id);
+    if (e) { this.enemies.delete(d.id); e.dispose(this.scene); }
+    this.fx.sparks(d.x, 1.2, d.z, 0xffffff, 8, 6);
+    if (!d.s) {
+      this.fx.text(KO_WORDS[(Math.random() * KO_WORDS.length) | 0], d.x, 2.8, d.z, { color: '#ffd60a', burst: '#e63946', scale: 1.5 });
+      if (d.by === this.localId) { this.local.kills++; sfx.kill(); }
+    }
+  }
+
+  openExit() {
+    this.exitOpen = true;
+    this.level.setExitOpen(true);
+    const msg = this.floor === 0 ? 'Ausgang offen! Raus hier!' : 'Stockwerk sauber! Ab zur Treppe ▼';
+    this.hud.toast(msg, 3); sfx.floor();
+    this.send('exit', { msg });
+  }
+
+  bomberExplode(e) {
+    const { x, z } = e;
+    this.killEnemy(e, null, true);
+    this.explode(x, z, e.def.radius, e.dmg, 'e', null);
+  }
+
+  explode(x, z, radius, dmg, src, by) {
+    this.fxAll({ k: 'boom', x: r2(x), z: r2(z), r: radius });
+    for (const e of [...this.enemies.values()]) {
+      if (e.dead) continue;
+      const d = Math.hypot(e.x - x, e.z - z);
+      if (d < radius + e.r) {
+        const f = 1 - 0.5 * Math.min(1, d / radius);
+        const nx = (e.x - x) / (d || 1), nz = (e.z - z) / (d || 1);
+        this.damageEnemy(e.id, dmg * f, nx * 12, nz * 12, 0.4, by);
+      }
+    }
+    if (src === 'e') {
+      for (const p of this.players) {
+        if (!this.isTargetable(p)) continue;
+        const d = Math.hypot(p.x - x, p.z - z);
+        if (d < radius + 0.4) this.hurtPlayer(p, dmg * (1 - 0.5 * Math.min(1, d / radius)), x, z);
+      }
+    }
+  }
+
+  hurtPlayer(p, dmg, sx, sz) {
+    if (p.isLocal) this.applyLocalDamage(dmg);
+    else this.send('hurt', { d: r2(dmg), x: r2(sx), z: r2(sz) });
+  }
+
+  applyLocalDamage(dmg) {
+    const p = this.local;
+    const wasDown = p.downed;
+    const taken = p.takeDamage(dmg);
+    if (taken <= 0 && p.dodgeT > 0) return;
+    this.hud.damage(); sfx.hurt();
+    this.fx.shake = Math.min(1, this.fx.shake + 0.3);
+    if (!wasDown && p.downed) {
+      sfx.down();
+      this.hud.toast(this.partner && this.partner.standing ? `K.O.! Partner muss dich mit [${BUTTONS.pad.interact}/${BUTTONS.key.interact}] wiederbeleben` : 'K.O.!', 3);
+    }
+  }
+
+  bossSummon(boss) {
+    const types = ['grunt', 'bomber', 'guard'];
+    for (let i = 0; i < 3; i++) {
+      const a = Math.random() * Math.PI * 2;
+      let x = boss.x + Math.sin(a) * 3.5, z = boss.z + Math.cos(a) * 3.5;
+      if (this.level.solidAt(x, z)) { x = boss.x; z = boss.z; }
+      this.addEnemy(types[i], x, z, this.enemyScale, true);
+    }
+    this.fxAll({ k: 'text', x: boss.x, z: boss.z, w: 'SECURITY!!', c: '#ffd60a' });
+  }
+
+  updateTurretsHost(dt) {
+    const d = TOP_FLOOR - this.floor;
+    for (const t of this.turrets.values()) {
+      t.fireT -= dt;
+      let best = null, bd = 17;
+      for (const e of this.enemies.values()) {
+        const dist = Math.hypot(e.x - t.x, e.z - t.z);
+        if (dist < bd && this.level.los(t.x, t.z, e.x, e.z)) { bd = dist; best = e; }
+      }
+      t.target = best;
+      if (best && t.fireT <= 0) {
+        t.fireT = 0.22;
+        const nx = (best.x - t.x) / (bd || 1), nz = (best.z - t.z) / (bd || 1);
+        const shot = { x: r2(t.x), z: r2(t.z), e: [[r2(best.x), r2(best.z)]], w: 'turret', y: 1.05 };
+        this.playShot(shot, true); this.send('shot', shot);
+        this.damageEnemy(best.id, 7 + d, nx * 1, nz * 1, 0, t.owner);
+      }
+    }
+  }
+
+  // ---------- Projektile ----------
+  spawnProjectile(d) {
+    d.id = this.newId();
+    this.createProjectile(d);
+    this.send('proj', d);
+  }
+
+  createProjectile(d) {
+    const p = { ...d, life: d.k === 'rocket' ? 4 : 3.5 };
+    p.mesh = makeProjectileModel(d.k);
+    p.mesh.position.set(d.x, 1.2, d.z);
+    p.mesh.rotation.y = Math.atan2(d.vx, d.vz);
+    this.scene.add(p.mesh);
+    this.projectiles.set(d.id, p);
+    const dist = Math.hypot(d.x - this.local.x, d.z - this.local.z);
+    if (d.o === 'e') sfx.enemyShot(clamp(1 - dist / 35, 0.1, 1));
+  }
+
+  removeProjectile(id) {
+    const p = this.projectiles.get(id);
+    if (!p) return;
+    this.scene.remove(p.mesh);
+    this.projectiles.delete(id);
+  }
+
+  updateProjectiles(dt) {
+    for (const p of [...this.projectiles.values()]) {
+      p.x += p.vx * dt; p.z += p.vz * dt; p.life -= dt;
+      p.mesh.position.set(p.x, 1.2, p.z);
+      let dead = p.life <= 0 ? 'time' : null;
+      if (!dead && this.level.solidAt(p.x, p.z)) dead = 'wall';
+      if (!dead && p.o === 'e') {
+        for (const w of this.walls.values()) {
+          if (Math.abs(p.x - w.x) < w.hx + p.r && Math.abs(p.z - w.z) < w.hz + p.r) {
+            dead = 'shield'; this.fx.sparks(p.x, 1.2, p.z, 0x4cc9ff, 4, 4); break;
+          }
+        }
+      }
+      if (this.isHost && !dead) {
+        if (p.o === 'e') {
+          for (const pl of this.players) {
+            if (this.isTargetable(pl) && Math.hypot(pl.x - p.x, pl.z - p.z) < p.r + PLAYER_R + 0.05) {
+              this.hurtPlayer(pl, p.dmg, p.x, p.z); dead = 'hit'; break;
+            }
+          }
+        } else {
+          for (const e of this.enemies.values()) if (Math.hypot(e.x - p.x, e.z - p.z) < e.r + p.r + 0.1) { dead = 'hit'; break; }
+        }
+      }
+      if (dead) {
+        if (this.isHost) {
+          if (p.k === 'rocket') this.explode(p.x - p.vx * 0.02, p.z - p.vz * 0.02, WEAPONS.rocket.radius, p.dmg, 'p', p.by);
+          if (dead === 'hit' || p.k === 'rocket') this.send('projRm', { id: p.id });
+        }
+        this.removeProjectile(p.id);
+      }
+    }
+  }
+
+  // ---------- Pickups ----------
+  createPickup(d) {
+    if (this.pickups.has(d.id)) return;
+    const mesh = makePickupModel(d.kind, d.w);
+    mesh.position.set(d.x, 0, d.z);
+    this.scene.add(mesh);
+    this.pickups.set(d.id, { id: d.id, x: d.x, z: d.z, data: d, mesh, pending: 0, phase: Math.random() * 6 });
+  }
+
+  spawnPickup(d) {
+    d.id = this.newId();
+    this.createPickup(d);
+    this.send('pickup', d);
+  }
+
+  removePickup(id) {
+    const pk = this.pickups.get(id);
+    if (!pk) return null;
+    this.scene.remove(pk.mesh);
+    this.pickups.delete(id);
+    return pk;
+  }
+
+  takePickup(id, by) {
+    const pk = this.removePickup(id);
+    if (!pk) return;
+    this.send('pickupTaken', { id, by });
+    if (by === this.localId) this.applyPickup(pk.data);
+  }
+
+  // ---------- Fähigkeiten-Objekte ----------
+  createWall(d) {
+    const mesh = makeShieldWallModel(d.hx, d.hz);
+    mesh.position.set(d.x, 0, d.z);
+    this.scene.add(mesh);
+    this.walls.set(d.id, { ...d, t: d.dur, mesh });
+    this.fx.text('KLONK!', d.x, 3, d.z, { color: '#4cc9ff', scale: 1.3 });
+    this.fx.ring(d.x, d.z, 3, 0x4cc9ff);
+  }
+
+  createTurret(d) {
+    const mesh = makeTurretModel();
+    mesh.position.set(d.x, 0, d.z);
+    this.scene.add(mesh);
+    this.turrets.set(d.id, { ...d, t: d.dur, mesh, fireT: 0.5, yaw: 0, target: null });
+    this.fx.text('KLICK-KLACK!', d.x, 2.4, d.z, { color: '#ff8a1f', scale: 1.1 });
+  }
+
+  createHealZone(d) {
+    const mesh = makeHealZoneModel(d.r);
+    mesh.position.set(d.x, 0, d.z);
+    this.scene.add(mesh);
+    this.healZones.set(d.id, { ...d, t: d.dur, mesh });
+    this.fx.text('HEAL!', d.x, 2.4, d.z, { color: '#52ff8a', scale: 1.3 });
+  }
+
+  updateWorldObjects(dt) {
+    for (const [id, w] of this.walls) {
+      w.t -= dt;
+      w.mesh.userData.mat.opacity = 0.3 + 0.15 * Math.sin(this.time * 8) + (w.t < 2 ? (Math.floor(this.time * 10) % 2) * -0.2 : 0);
+      if (w.t <= 0) { this.scene.remove(w.mesh); this.walls.delete(id); }
+    }
+    for (const [id, h] of this.healZones) {
+      h.t -= dt;
+      h.mesh.userData.plus.position.y = 1.3 + Math.sin(this.time * 4) * 0.2;
+      if (h.t <= 0) { this.scene.remove(h.mesh); this.healZones.delete(id); }
+    }
+    for (const [id, t] of this.turrets) {
+      t.t -= dt;
+      let tgt = t.target;
+      if (!this.isHost) {
+        let bd = 17; tgt = null;
+        for (const e of this.enemies.values()) { const d = Math.hypot(e.x - t.x, e.z - t.z); if (d < bd) { bd = d; tgt = e; } }
+      }
+      if (tgt && !tgt.dead) t.yaw = lerpAngle(t.yaw, Math.atan2(tgt.x - t.x, tgt.z - t.z), 1 - Math.exp(-12 * dt));
+      t.mesh.userData.head.rotation.y = t.yaw;
+      if (t.t <= 0) { this.scene.remove(t.mesh); this.turrets.delete(id); this.fx.text('PUFF!', t.x, 1.8, t.z, { color: '#cccccc', scale: 0.9 }); }
+    }
+    for (const pk of this.pickups.values()) {
+      const it = pk.mesh.userData.item;
+      it.position.y = 0.8 + Math.sin(this.time * 3 + pk.phase) * 0.15;
+      it.rotation.y += dt * 1.8;
+    }
+  }
+
+  // ---------- Effekte (für beide Seiten) ----------
+  fxAll(d) { this.playFx(d); this.send('fx', d); }
+
+  playFx(d) {
+    const dist = Math.hypot(d.x - this.local.x, d.z - this.local.z);
+    if (d.k === 'boom') {
+      this.fx.boom(d.x, d.z, d.r);
+      sfx.boom(clamp(1 - dist / 50, 0.15, 1));
+      this.fx.shake = Math.min(1, this.fx.shake + clamp(1 - dist / 20, 0, 0.8));
+    } else if (d.k === 'ring') this.fx.ring(d.x, d.z, d.r, d.c);
+    else if (d.k === 'text') this.fx.text(d.w, d.x, 2.8, d.z, { color: d.c || '#ffd60a', scale: 1.2 });
+  }
+
+  playShot(d, local = false) {
+    const y = d.y || 1.4;
+    const a = new THREE.Vector3(d.x, y, d.z);
+    const b = new THREE.Vector3();
+    for (const [ex, ez] of d.e) { b.set(ex, 1.2, ez); this.fx.tracer(a, b, d.w === 'turret' ? 0xffb36b : 0xfff3a0, d.w === 'turret' ? 0.05 : 0.07); }
+    this.fx.flash(a, 0.5);
+    const dist = Math.hypot(d.x - this.local.x, d.z - this.local.z);
+    sfx.shot(d.w, clamp(1 - dist / 40, 0.08, 1) * (local ? 0.7 : 0.8));
+  }
+
+  broadcastToast(msg, dur) { this.hud.toast(msg, dur); this.send('toast', { msg, dur }); }
+
+  win() {
+    const stats = this.stats();
+    this.send('win', stats);
+    this.end(stats);
+  }
+
+  stats() {
+    return { time: Math.round((performance.now() - this.startTime) / 1000), kills: this.players.map((p) => ({ id: p.id, cls: p.cls.name, kills: p.kills })) };
+  }
+
+  end(stats) {
+    this.ended = true;
+    sfx.win();
+    if (this.onEnd) this.onEnd(stats);
+  }
+
+  // =====================================================================
+  // Netzwerk-Nachrichten
+  // =====================================================================
+  onMsg(m) {
+    const d = m.d;
+    switch (m.t) {
+      // --- vom Host ---
+      case 'floor':
+        this.loadFloor(d.floor, d.seed, d.restart);
+        for (const pk of d.pickups) this.createPickup(pk);
+        break;
+      case 'snap': this.onSnap(d); break;
+      case 'pickup': this.createPickup(d); break;
+      case 'pickupTaken': {
+        const pk = this.removePickup(d.id);
+        if (pk && d.by === this.localId) this.applyPickup(pk.data);
+        break;
+      }
+      case 'hurt': this.applyLocalDamage(d.d); break;
+      case 'proj': this.createProjectile(d); break;
+      case 'projRm': this.removeProjectile(d.id); break;
+      case 'died': this.onEnemyDied(d); break;
+      case 'exit':
+        this.exitOpen = true; if (this.level) this.level.setExitOpen(true);
+        this.hud.toast(d.msg, 3); sfx.floor();
+        break;
+      case 'toast': this.hud.toast(d.msg, d.dur); break;
+      case 'win': this.end(d); break;
+      // --- vom Client ---
+      case 'state': if (this.partner) this.partner.applyRemote(d); break;
+      case 'hit': if (this.isHost) this.damageEnemy(d.id, d.d, d.kx, d.kz, d.s, this.partner ? this.partner.id : 1); break;
+      case 'reqPickup': if (this.isHost) this.takePickup(d.id, this.partner.id); break;
+      case 'reqDrop': if (this.isHost) this.spawnPickup(d); break;
+      case 'rocket': if (this.isHost) this.spawnProjectile(d); break;
+      // --- beide Richtungen ---
+      case 'wall': this.createWall(d); break;
+      case 'turret': this.createTurret(d); break;
+      case 'heal': this.createHealZone(d); break;
+      case 'shot': this.playShot(d); if (this.partner) this.partner.firingT = 0.2; break;
+      case 'punch': if (this.partner) this.partner.punchT = 0.18; break;
+      case 'fx': this.playFx(d); break;
+      case 'revive':
+        if (this.local.downed) { this.local.revive(0.4); sfx.revive(); this.hud.toast('Wiederbelebt! Danke, Partner!', 2); }
+        break;
+    }
+  }
+
+  onSnap(s) {
+    if (!this.loaded) return;
+    const seen = new Set();
+    for (const a of s.e) {
+      const [id, ti, x, z, rot, hpf, fl] = a;
+      seen.add(id);
+      let e = this.enemies.get(id);
+      if (!e) {
+        e = new Enemy(id, ENEMY_TYPES[ti], x, z, null, this.scene);
+        e.rot = rot;
+        this.enemies.set(id, e);
+      }
+      e.netX = x; e.netZ = z; e.netRot = rot; e.hpFrac = hpf; e.flags = fl;
+      e.hp = hpf * e.maxHp;
+    }
+    for (const [id, e] of this.enemies) if (!seen.has(id)) { e.dispose(this.scene); this.enemies.delete(id); }
+    if (this.partner) this.partner.applyRemote(s.p);
+    this.enemiesLeft = s.left;
+    if (s.open && !this.exitOpen) { this.exitOpen = true; this.level.setExitOpen(true); }
+    this.bossFrac = s.b;
+  }
+
+  dispose() {
+    this.clearEntities();
+    if (this.level) this.level.dispose();
+    this.scene.traverse((o) => {
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
+    });
+  }
+}

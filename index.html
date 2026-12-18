@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tower Clear</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Nunito:wght@600;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div id="halftone"></div>
+
+  <!-- HUD -->
+  <div id="hud" class="hidden">
+    <div id="damage-vignette"></div>
+    <div id="hud-top-left" class="panel tilt-l">
+      <div id="hud-floor">STOCKWERK 10</div>
+      <div id="hud-enemies">Gegner: 0</div>
+    </div>
+    <div id="hud-boss" class="hidden">
+      <div class="label">DER CEO</div>
+      <div class="bar"><div id="hud-boss-fill" class="fill"></div></div>
+    </div>
+    <div id="hud-partner" class="panel tilt-r hidden">
+      <div id="hud-partner-name"></div>
+      <div class="bar small"><div id="hud-partner-hp" class="fill hp"></div></div>
+      <div id="hud-partner-status"></div>
+    </div>
+    <div id="crosshair"><span></span><span></span><span></span><span></span></div>
+    <div id="hitmarker"></div>
+    <div id="prompt" class="hidden"></div>
+    <div id="revive-bar" class="hidden"><div id="revive-fill"></div></div>
+    <div id="hud-bottom-left" class="panel tilt-l">
+      <div id="hud-class"></div>
+      <div class="bar"><div id="hud-hp" class="fill hp"></div><span id="hud-hp-text"></span></div>
+      <div class="bar armor"><div id="hud-armor" class="fill"></div></div>
+      <div id="abilities">
+        <div class="ability" id="ab1"><span class="key"></span><span class="name"></span><div class="cd"></div></div>
+        <div class="ability" id="ab2"><span class="key"></span><span class="name"></span><div class="cd"></div></div>
+      </div>
+    </div>
+    <div id="hud-bottom-right" class="panel tilt-r">
+      <div id="hud-weapon"></div>
+      <div id="hud-ammo"></div>
+      <div id="hud-slots"></div>
+    </div>
+    <div id="downed-overlay" class="hidden">
+      <div class="big">K.O.!</div>
+      <div id="downed-text"></div>
+    </div>
+    <div id="toast"></div>
+    <div id="transition" class="hidden"><div class="panel big-panel"><div id="tr-title"></div><div id="tr-sub"></div></div></div>
+  </div>
+
+  <!-- Menüs -->
+  <div id="screen-main" class="screen active">
+    <div class="logo"><span>TOWER</span><span>CLEAR!</span></div>
+    <div class="subtitle">Ein Koop-Comic-Shooter. Von ganz oben nach ganz unten.</div>
+    <div class="menu">
+      <button class="btn nav" id="btn-host">Online hosten</button>
+      <button class="btn nav" id="btn-join">Online beitreten</button>
+      <button class="btn nav" id="btn-solo">Solo spielen</button>
+      <button class="btn nav" id="btn-controls">Steuerung</button>
+    </div>
+    <div class="hint" id="pad-hint">🎮 Controller: einfach eine Taste drücken. Navigation mit Steuerkreuz/Stick, A = OK, B = Zurück.</div>
+  </div>
+
+  <div id="screen-join" class="screen">
+    <h2>Spiel beitreten</h2>
+    <p>Einladungscode deines Freundes eingeben:</p>
+    <input id="join-code" maxlength="5" placeholder="ABCDE" autocomplete="off" spellcheck="false" />
+    <div id="join-status" class="status"></div>
+    <div class="menu row">
+      <button class="btn nav" id="btn-join-go">Verbinden</button>
+      <button class="btn nav" id="btn-join-back" data-back>Zurück</button>
+    </div>
+  </div>
+
+  <div id="screen-lobby" class="screen">
+    <h2 id="lobby-title">Klasse wählen</h2>
+    <div id="lobby-code" class="hidden">
+      <div>Einladungscode: <span id="code">-----</span></div>
+      <button class="btn small nav" id="btn-copy">Einladungslink kopieren</button>
+    </div>
+    <div id="lobby-status" class="status"></div>
+    <div class="cards" id="cards"></div>
+    <div id="lobby-partner" class="status"></div>
+    <div class="menu row">
+      <button class="btn nav" id="btn-start">Los geht's!</button>
+      <button class="btn nav" id="btn-lobby-back" data-back>Zurück</button>
+    </div>
+  </div>
+
+  <div id="screen-controls" class="screen">
+    <h2>Steuerung</h2>
+    <table class="controls">
+      <tr><th>Aktion</th><th>Controller</th><th>Tastatur / Maus</th></tr>
+      <tr><td>Laufen</td><td>Linker Stick</td><td>W A S D</td></tr>
+      <tr><td>Kamera / Zielen</td><td>Rechter Stick</td><td>Maus</td></tr>
+      <tr><td>Schießen</td><td>RT</td><td>Linke Maustaste</td></tr>
+      <tr><td>Anvisieren (Zoom)</td><td>LT</td><td>Rechte Maustaste</td></tr>
+      <tr><td>Fähigkeit 1</td><td>RB</td><td>E</td></tr>
+      <tr><td>Fähigkeit 2</td><td>LB</td><td>Q</td></tr>
+      <tr><td>Ausweichrolle</td><td>A</td><td>Leertaste</td></tr>
+      <tr><td>Nahkampf</td><td>B</td><td>V</td></tr>
+      <tr><td>Aufheben / Wiederbeleben (halten)</td><td>X</td><td>F</td></tr>
+      <tr><td>Waffe wechseln</td><td>Y</td><td>R / Mausrad</td></tr>
+      <tr><td>Pause</td><td>Start</td><td>Esc</td></tr>
+    </table>
+    <p class="hint">Ziel: Alle Gegner eines Stockwerks besiegen, dann gemeinsam auf die grüne Treppe. Unten in der Lobby wartet der CEO.</p>
+    <div class="menu row"><button class="btn nav" id="btn-controls-back" data-back>Zurück</button></div>
+  </div>
+
+  <div id="screen-pause" class="screen overlay">
+    <h2>Pause</h2>
+    <div id="pause-note" class="hint"></div>
+    <div class="menu">
+      <button class="btn nav" id="btn-resume">Weiter</button>
+      <button class="btn nav" id="btn-quit">Zum Hauptmenü</button>
+    </div>
+  </div>
+
+  <div id="screen-end" class="screen overlay">
+    <h2 id="end-title">GESCHAFFT!</h2>
+    <div id="end-stats"></div>
+    <div class="menu row">
+      <button class="btn nav" id="btn-end-lobby">Nochmal (Lobby)</button>
+      <button class="btn nav" id="btn-end-main">Hauptmenü</button>
+    </div>
+  </div>
+
+  <div id="global-toast"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
