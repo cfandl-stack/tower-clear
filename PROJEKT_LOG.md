@@ -56,3 +56,6 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
 - 2026-12-18: Getestet im Browser (Solo + Online mit 2 Tabs): Bewegung, Aufheben, Schießen, Fähigkeiten,
   Gegner-KI/Pfadfindung, Wiederbeleben online, synchroner Stockwerkwechsel, Boss-Stockwerk. ~60 FPS.
   Nicht getestet: echter Controller (Gamepad-API), Verbindung über zwei verschiedene Internetanschlüsse.
+- 2026-12-18: Online gestellt über GitHub Pages: https://cfandl-stack.github.io/tower-clear/
+  (Repo öffentlich: https://github.com/cfandl-stack/tower-clear). Jeder Push auf `main` baut und
+  veröffentlicht automatisch (.github/workflows/deploy.yml). Einladungslink über die Live-Seite getestet.
