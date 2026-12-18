@@ -7,7 +7,7 @@ export class Hud {
     this.el = {};
     for (const id of ['hud', 'hud-floor', 'hud-enemies', 'hud-boss', 'hud-boss-fill', 'hud-partner', 'hud-partner-name', 'hud-partner-hp',
       'hud-partner-status', 'crosshair', 'hitmarker', 'prompt', 'revive-bar', 'revive-fill', 'hud-class', 'hud-hp', 'hud-hp-text', 'hud-armor',
-      'ab1', 'ab2', 'hud-weapon', 'hud-ammo', 'hud-slots', 'downed-overlay', 'downed-text', 'damage-vignette', 'toast', 'transition', 'tr-title', 'tr-sub']) {
+      'ab1', 'ab2', 'hud-weapon', 'hud-ammo', 'hud-slots', 'downed-overlay', 'downed-text', 'damage-vignette', 'speedlines', 'toast', 'transition', 'tr-title', 'tr-sub']) {
       this.el[id] = $(id);
     }
     this.cache = new Map();
@@ -91,6 +91,7 @@ export class Hud {
     this.toggle('hud-ammo', 'empty', !w.melee && !(p.ammo[w.id] > 0));
     this.html('hud-slots', p.weapons.map((id, i) => `<span class="${i === p.cur ? 'active' : ''}">${WEAPONS[id].name}</span>`).join('') + `<span>${btn.swap}: wechseln</span>`);
     this.toggle('crosshair', 'aim', p.aiming);
+    this.toggle('speedlines', 'show', p.dodgeT > 0 || this.trT > 0);
     this.el.crosshair.classList.toggle('hidden', p.downed || p.dead);
 
     // Partner

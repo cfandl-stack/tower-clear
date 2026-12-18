@@ -7,12 +7,14 @@ import { CLASSES, WORLD } from './config.js';
 import { sfx, unlockAudio } from './audio.js';
 import { makeCity, makeTower, makeClouds } from './city.js';
 import { makePlayerModel, animateHumanoid } from './models.js';
+import { ComicRenderer, makeSkyTexture, HORIZON } from './comic.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
+const comic = new ComicRenderer(renderer);
 
 const input = new Input(canvas);
 const hud = new Hud();
@@ -22,8 +24,8 @@ let myClass = 'bollwerk', partnerClass = null, paused = false;
 
 // ---------- Menü-Hintergrund ----------
 const menuScene = new THREE.Scene();
-menuScene.background = new THREE.Color(0x8fd3ff);
-menuScene.fog = new THREE.Fog(0x8fd3ff, 120, 520);
+menuScene.background = makeSkyTexture();
+menuScene.fog = new THREE.Fog(HORIZON, 90, 480);
 menuScene.add(new THREE.HemisphereLight(0xffffff, 0x6a7a99, 1.7));
 const msun = new THREE.DirectionalLight(0xffffff, 1.5); msun.position.set(40, 80, 25); menuScene.add(msun);
 const mcity = makeCity(); mcity.position.y = -60; menuScene.add(mcity);
@@ -283,6 +285,7 @@ document.addEventListener('pointerlockchange', () => {
 // ---------- Loop ----------
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
+  comic.setSize();
   menuCam.aspect = innerWidth / innerHeight; menuCam.updateProjectionMatrix();
   if (game) game.resize(innerWidth, innerHeight);
 });
@@ -299,11 +302,13 @@ function frame(now) {
     if (input.pressed('pause') && !game.ended && now - pauseChangedAt > 300) setPaused(!paused);
     if (paused || game.ended) menuNav();
     if (!(paused && mode === 'solo')) game.update(dt);
-    renderer.render(game.scene, game.camera);
+    comic.impact = game.fx.impact;
+    comic.render(game.scene, game.camera, dt);
   } else {
     menuNav();
     updateMenuScene(dt);
-    renderer.render(menuScene, menuCam);
+    comic.impact = 0;
+    comic.render(menuScene, menuCam, dt);
   }
   requestAnimationFrame(frame);
 }

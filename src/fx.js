@@ -44,6 +44,7 @@ export class FX {
     this.scene = scene;
     this.items = [];
     this.shake = 0;
+    this.impact = 0;
   }
 
   add(obj, life, update) {
@@ -151,5 +152,6 @@ export class FX {
       }
     }
     this.shake = Math.max(0, this.shake - dt * 2.5);
+    this.impact = Math.max(0, this.impact - dt);
   }
 }

@@ -60,3 +60,4 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
   (Repo öffentlich: https://github.com/cfandl-stack/tower-clear). Jeder Push auf `main` baut und
   veröffentlicht automatisch (.github/workflows/deploy.yml). Einladungslink über die Live-Seite getestet.
 - 2026-12-18: Neue Kostüme: Bollwerk = Wikinger-Hörnerhelm, Schnauzer, Herzchen-Boxershorts, Handtuch-Umhang; Techniker = Entchen-Schwimmring, Propellermütze, Taucherbrille + Schnorchel, Socken in Sandalen. Spieler 2 bekommt andere Farben.
+- 2026-12-18: Eigener Look 'gedruckter Comic': Nachbearbeitungs-Shader (src/comic.js) mit Tusche-Linien (Tiefen- und Farbkanten), Ben-Day-Rasterpunkten in Schatten, Schraffur, Papierkörnung, Farbversatz, Impact-Frames bei Explosionen/K.O.; Comic-Himmel mit Rasterpunkten, warmer Horizont-Nebel, Panel-Rahmen, Speedlines beim Ausweichen. ~57 FPS.

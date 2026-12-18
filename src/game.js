@@ -8,6 +8,7 @@ import { FX } from './fx.js';
 import { makePickupModel, makeTurretModel, makeShieldWallModel, makeHealZoneModel, makeProjectileModel } from './models.js';
 import { makeCity, makeTower, makeClouds } from './city.js';
 import { sfx } from './audio.js';
+import { makeSkyTexture, HORIZON } from './comic.js';
 
 const HIT_WORDS = ['BAM!', 'POW!', 'ZACK!', 'PENG!', 'WUMM!', 'KLATSCH!'];
 const KO_WORDS = ['K.O.!', 'GEFEUERT!', 'ADIEU!', 'ZACK!'];
@@ -21,8 +22,8 @@ export class Game {
     this.nextId = 1;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x8fd3ff);
-    this.scene.fog = new THREE.Fog(0x8fd3ff, 80, 420);
+    this.scene.background = makeSkyTexture();
+    this.scene.fog = new THREE.Fog(HORIZON, 70, 400);
     this.camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.1, 900);
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x6a7a99, 1.7));
     const sun = new THREE.DirectionalLight(0xffffff, 1.5);
@@ -718,6 +719,7 @@ export class Game {
     this.fx.shake = Math.min(1, this.fx.shake + 0.3);
     if (!wasDown && p.downed) {
       sfx.down();
+      this.fx.impact = 0.12;
       this.hud.toast(this.partner && this.partner.standing ? `K.O.! Partner muss dich mit [${BUTTONS.pad.interact}/${BUTTONS.key.interact}] wiederbeleben` : 'K.O.!', 3);
     }
   }
@@ -906,6 +908,7 @@ export class Game {
       this.fx.boom(d.x, d.z, d.r);
       sfx.boom(clamp(1 - dist / 50, 0.15, 1));
       this.fx.shake = Math.min(1, this.fx.shake + clamp(1 - dist / 20, 0, 0.8));
+      if (dist < 22) this.fx.impact = 0.07;
     } else if (d.k === 'ring') this.fx.ring(d.x, d.z, d.r, d.c);
     else if (d.k === 'text') this.fx.text(d.w, d.x, 2.8, d.z, { color: d.c || '#ffd60a', scale: 1.2 });
   }

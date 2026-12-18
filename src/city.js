@@ -52,7 +52,7 @@ export function makeTower() {
 export function makeClouds() {
   const group = new THREE.Group();
   const rng = new RNG(99);
-  const mat = toonMat(0xffffff);
+  const mat = toonMat(0xffffff, { fog: false });
   const geo = new THREE.SphereGeometry(1, 12, 8);
   for (let i = 0; i < 22; i++) {
     const cl = new THREE.Group();
