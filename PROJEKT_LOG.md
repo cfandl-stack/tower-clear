@@ -59,3 +59,4 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
 - 2026-12-18: Online gestellt über GitHub Pages: https://cfandl-stack.github.io/tower-clear/
   (Repo öffentlich: https://github.com/cfandl-stack/tower-clear). Jeder Push auf `main` baut und
   veröffentlicht automatisch (.github/workflows/deploy.yml). Einladungslink über die Live-Seite getestet.
+- 2026-12-18: Neue Kostüme: Bollwerk = Wikinger-Hörnerhelm, Schnauzer, Herzchen-Boxershorts, Handtuch-Umhang; Techniker = Entchen-Schwimmring, Propellermütze, Taucherbrille + Schnorchel, Socken in Sandalen. Spieler 2 bekommt andere Farben.

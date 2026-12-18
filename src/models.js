@@ -59,7 +59,8 @@ function roundRect(g, x, y, w, h, r) {
 const SKIN = 0xffcf9e;
 
 export function makeHumanoid(o = {}) {
-  const { skin = SKIN, torso = null, sleeves = null, pants = 0x2f7bff, size = 1, legs = null } = o;
+  const { skin = SKIN, torso = null, sleeves = null, pants = 0x2f7bff, size = 1, legs = null,
+    pantsTex = null, socks = null, shoeColor = 0x2a2a2a, sandals = false } = o;
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.scale.setScalar(size);
@@ -77,11 +78,23 @@ export function makeHumanoid(o = {}) {
   const legR = new THREE.Group(); legR.position.set(0.16, 0.85, 0); body.add(legR);
   add(legL, legGeo, legs ?? skin, [0, -0.38, 0]);
   add(legR, legGeo, legs ?? skin, [0, -0.38, 0]);
-  // Schuhe
-  const shoeGeo = new THREE.BoxGeometry(0.2, 0.12, 0.34);
-  add(legL, shoeGeo, 0x2a2a2a, [0, -0.78, 0.06], 0.02);
-  add(legR, shoeGeo, 0x2a2a2a, [0, -0.78, 0.06], 0.02);
-  add(body, new THREE.CylinderGeometry(0.33, 0.3, 0.34, 12), pants, [0, 0.92, 0]);
+  if (socks) {
+    const sockGeo = new THREE.CylinderGeometry(0.145, 0.14, 0.42, 10);
+    add(legL, sockGeo, socks, [0, -0.58, 0], 0.02);
+    add(legR, sockGeo, socks, [0, -0.58, 0], 0.02);
+  }
+  // Schuhe / Sandalen
+  const shoeGeo = sandals ? new THREE.BoxGeometry(0.22, 0.05, 0.38) : new THREE.BoxGeometry(0.2, 0.12, 0.34);
+  const shoeY = sandals ? -0.82 : -0.78;
+  add(legL, shoeGeo, shoeColor, [0, shoeY, 0.06], 0.02);
+  add(legR, shoeGeo, shoeColor, [0, shoeY, 0.06], 0.02);
+  if (sandals) {
+    const strap = new THREE.BoxGeometry(0.23, 0.05, 0.06);
+    add(legL, strap, shoeColor, [0, -0.77, 0.14], 0.01);
+    add(legR, strap, shoeColor, [0, -0.77, 0.14], 0.01);
+  }
+  const pantsMesh = add(body, new THREE.CylinderGeometry(0.33, 0.3, 0.34, 12), pantsTex ? 0xffffff : pants, [0, 0.92, 0]);
+  if (pantsTex) { pantsMesh.material.map = pantsTex; pantsMesh.material.needsUpdate = true; }
   add(body, new THREE.CapsuleGeometry(0.31, 0.42, 4, 12), torso ?? skin, [0, 1.33, 0]);
   const vest = mesh(new THREE.BoxGeometry(0.74, 0.6, 0.52), 0x3b5bdb);
   vest.position.set(0, 1.34, 0); vest.visible = false; body.add(vest); mats.push(vest.material);
@@ -111,23 +124,85 @@ function brows(h, angry = true) {
   }
 }
 
-export function makePlayerModel(clsId) {
+// Stoffmuster für Unterhosen
+function patternTex(bg, fg, kind) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.fillRect(0, 0, 256, 64);
+  g.fillStyle = fg;
+  if (kind === 'hearts') {
+    g.font = 'bold 26px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) g.fillText('♥', 16 + i * 32 + (j ? 16 : 0), 18 + j * 28);
+  } else if (kind === 'stripes') {
+    for (let i = 0; i < 256; i += 32) g.fillRect(i, 0, 16, 64);
+  } else if (kind === 'dots') {
+    for (let i = 0; i < 8; i++) for (let j = 0; j < 2; j++) { g.beginPath(); g.arc(16 + i * 32 + (j ? 16 : 0), 16 + j * 30, 7, 0, Math.PI * 2); g.fill(); }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+// variant: 0 = Spieler 1, 1 = Spieler 2 (andere Farben, falls beide dieselbe Klasse wählen)
+export function makePlayerModel(clsId, variant = 0) {
   if (clsId === 'bollwerk') {
-    const h = makeHumanoid({ pants: 0x2f7bff, size: 1.12 });
-    // Stirnband
-    h.add(h.head, new THREE.TorusGeometry(0.29, 0.045, 6, 18), 0xe63946, [0, 0.12, 0], 0.015).rotation.x = Math.PI / 2;
+    // Wikinger im Bademantel-Modus: Herzchen-Boxershorts, Hörnerhelm, Riesen-Schnauzer, Handtuch-Umhang
+    const pantsTex = variant ? patternTex('#2f7bff', '#ffffff', 'hearts') : patternTex('#e63946', '#ffd1dc', 'hearts');
+    const h = makeHumanoid({ pantsTex, size: 1.12, socks: 0x222222, shoeColor: 0x5a3b1e });
+    // Helm
+    h.add(h.head, new THREE.SphereGeometry(0.32, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2), 0x9aa3ad, [0, 0.04, 0], 0.025);
+    h.add(h.head, new THREE.TorusGeometry(0.31, 0.04, 6, 20), 0xc9a24a, [0, 0.05, 0], 0.012).rotation.x = Math.PI / 2;
+    for (const s of [-1, 1]) {
+      const horn = h.add(h.head, new THREE.ConeGeometry(0.07, 0.36, 10), 0xfff1d0, [0.32 * s, 0.2, 0], 0.015);
+      horn.rotation.z = -s * 1.0;
+    }
+    // Nase + Schnauzer
+    h.add(h.head, new THREE.SphereGeometry(0.075, 10, 8), 0xffb48a, [0, -0.04, 0.3], 0.015);
+    for (const s of [-1, 1]) {
+      const m = h.add(h.head, new THREE.CapsuleGeometry(0.045, 0.2, 4, 8), 0x7a3b12, [0.11 * s, -0.12, 0.27], 0.012);
+      m.rotation.z = s * 1.25;
+      const curl = h.add(h.head, new THREE.SphereGeometry(0.05, 8, 6), 0x7a3b12, [0.23 * s, -0.08, 0.24], 0.01);
+      curl.scale.set(1, 1.2, 1);
+    }
+    // Brusthaar-Herz-Tattoo
+    h.add(h.body, new THREE.BoxGeometry(0.16, 0.12, 0.03), 0xe63946, [-0.14, 1.48, 0.3], 0).rotation.z = 0.785;
+    // Handtuch-Umhang
+    const capeGeo = new THREE.BoxGeometry(0.75, 1.05, 0.05);
+    capeGeo.translate(0, -0.52, 0);
+    const cape = mesh(capeGeo, variant ? 0x2bd9ec : 0xffd60a, 0.02);
+    cape.position.set(0, 1.62, -0.3);
+    h.body.add(cape); h.mats.push(cape.material);
+    h.cape = cape;
     brows(h, false);
     return h;
   }
-  const h = makeHumanoid({ pants: 0xff8a1f, size: 1.0 });
-  // Schutzbrille auf der Stirn
-  for (const s of [-1, 1]) {
-    const g = h.add(h.head, new THREE.TorusGeometry(0.075, 0.03, 6, 12), 0xffb703, [0.11 * s, 0.2, 0.25], 0.012);
-    g.rotation.x = -0.4;
+  // Techniker: Quietscheentchen-Schwimmring, Propellermütze, Taucherbrille + Schnorchel, Socken in Sandalen
+  const pantsTex = variant ? patternTex('#8ac926', '#1b4332', 'dots') : patternTex('#ff8a1f', '#ffe14d', 'stripes');
+  const h = makeHumanoid({ pantsTex, size: 1.0, socks: 0xffffff, shoeColor: 0x8a5a2b, sandals: true });
+  // Schwimmring mit Entenkopf
+  const ringColor = variant ? 0xff6fb5 : 0xffd60a;
+  h.add(h.body, new THREE.TorusGeometry(0.42, 0.13, 10, 22), ringColor, [0, 1.02, 0], 0.025).rotation.x = Math.PI / 2;
+  h.add(h.body, new THREE.SphereGeometry(0.17, 12, 10), ringColor, [0, 1.28, 0.5], 0.02);
+  const beak = h.add(h.body, new THREE.ConeGeometry(0.07, 0.17, 8), 0xff7f11, [0, 1.25, 0.68], 0.012);
+  beak.rotation.x = Math.PI / 2;
+  for (const s of [-1, 1]) h.add(h.body, new THREE.SphereGeometry(0.03, 6, 5), 0x111111, [0.08 * s, 1.34, 0.64], 0);
+  // Taucherbrille + Schnorchel
+  h.add(h.head, new THREE.BoxGeometry(0.42, 0.18, 0.08), 0x2bd9ec, [0, 0.06, 0.25], 0.015);
+  const glass = mesh(new THREE.BoxGeometry(0.36, 0.13, 0.02), 0, 0, new THREE.MeshBasicMaterial({ color: 0xcff6ff, transparent: true, opacity: 0.55 }));
+  glass.position.set(0, 0.06, 0.3); h.head.add(glass);
+  h.add(h.head, new THREE.CylinderGeometry(0.035, 0.035, 0.5, 8), 0xff7f11, [0.27, 0.2, 0.1], 0.012);
+  h.add(h.head, new THREE.CylinderGeometry(0.035, 0.035, 0.2, 8), 0xff7f11, [0.2, -0.08, 0.2], 0.012).rotation.z = 1.0;
+  // Propellermütze
+  h.add(h.head, new THREE.SphereGeometry(0.31, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), variant ? 0x8ac926 : 0xe63946, [0, 0.08, 0], 0.025);
+  h.add(h.head, new THREE.BoxGeometry(0.3, 0.03, 0.22), variant ? 0x8ac926 : 0xe63946, [0, 0.09, 0.3], 0.012);
+  h.add(h.head, new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6), 0x333333, [0, 0.44, 0], 0);
+  const prop = new THREE.Group(); prop.position.set(0, 0.52, 0); h.head.add(prop);
+  for (const [c, r] of [[0xffd60a, 0], [0x2f7bff, Math.PI / 2]]) {
+    const blade = mesh(new THREE.BoxGeometry(0.42, 0.02, 0.08), c, 0.01);
+    blade.rotation.y = r; prop.add(blade);
   }
-  h.add(h.head, new THREE.TorusGeometry(0.3, 0.025, 6, 18), 0x333333, [0, 0.18, 0], 0).rotation.x = Math.PI / 2;
-  // Werkzeuggürtel
-  h.add(h.body, new THREE.TorusGeometry(0.33, 0.05, 6, 16), 0x6b4f2a, [0, 1.06, 0], 0.015).rotation.x = Math.PI / 2;
+  h.propeller = prop;
   brows(h, false);
   return h;
 }
@@ -205,6 +280,8 @@ export function animateHumanoid(h, dt, { moving = false, speed = 1, armed = fals
     lerp(h.armR.rotation, 'x', punch ? -Math.PI / 2 : s * 0.6); lerp(h.armR.rotation, 'z', 0);
   }
   if (punch && armed) h.armR.rotation.x = -Math.PI / 2 - 0.3;
+  if (h.propeller) h.propeller.rotation.y += dt * (moving ? 28 : 6);
+  if (h.cape) lerp(h.cape.rotation, 'x', downed ? 0 : moving ? 0.55 + Math.sin(h.walk * 2) * 0.1 : 0.08);
   lerp(h.body.rotation, 'x', downed ? Math.PI / 2 : 0);
   lerp(h.body.position, 'y', downed ? 0.3 * h.size : (moving ? Math.abs(Math.sin(h.walk)) * 0.07 : 0));
 }

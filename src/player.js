@@ -17,7 +17,7 @@ export class Player {
     this.kills = 0; this.hasState = isLocal;
     this.netX = 0; this.netZ = 0; this.netYaw = 0; this.remoteW = 'fists';
     this.loadout = null;
-    this.model = makePlayerModel(clsId);
+    this.model = makePlayerModel(clsId, id);
     scene.add(this.model.root);
     this.label = makeTextSprite(`P${id + 1} ${this.cls.name}`, { color: id === 0 ? '#7fb8ff' : '#ffb36b', size: 0.9 });
     this.label.position.y = 2.75;
