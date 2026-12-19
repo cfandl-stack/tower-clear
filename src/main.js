@@ -5,16 +5,16 @@ import { Game } from './game.js';
 import { Hud } from './hud.js';
 import { CLASSES, WORLD } from './config.js';
 import { sfx, unlockAudio } from './audio.js';
-import { makeCity, makeTower, makeClouds } from './city.js';
-import { makePlayerModel, animateHumanoid } from './models.js';
-import { ComicRenderer, makeSkyTexture, HORIZON } from './comic.js';
+import { makeCity, makeTower } from './city.js';
+import { makePlayerModel, animateHumanoid, setGun } from './models.js';
+import { MatrixRenderer, setupScene } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('c');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
-const comic = new ComicRenderer(renderer);
+const view = new MatrixRenderer(renderer);
 
 const input = new Input(canvas);
 const hud = new Hud();
@@ -24,28 +24,24 @@ let myClass = 'bollwerk', partnerClass = null, paused = false;
 
 // ---------- Menü-Hintergrund ----------
 const menuScene = new THREE.Scene();
-menuScene.background = makeSkyTexture();
-menuScene.fog = new THREE.Fog(HORIZON, 90, 480);
-menuScene.add(new THREE.HemisphereLight(0xffffff, 0x6a7a99, 1.7));
-const msun = new THREE.DirectionalLight(0xffffff, 1.5); msun.position.set(40, 80, 25); menuScene.add(msun);
+setupScene(menuScene, view.envMap);
 const mcity = makeCity(); mcity.position.y = -60; menuScene.add(mcity);
 const mtower = makeTower(); mtower.scale.y = 60; mtower.position.y = -30; menuScene.add(mtower);
-menuScene.add(makeClouds());
 const heroes = [makePlayerModel('bollwerk'), makePlayerModel('techniker')];
-heroes[0].root.position.set(WORLD / 2 - 1.1, 0, WORLD / 2);
-heroes[1].root.position.set(WORLD / 2 + 1.1, 0, WORLD / 2);
+heroes[0].root.position.set(WORLD / 2 - 0.9, 0, WORLD / 2);
+heroes[1].root.position.set(WORLD / 2 + 0.9, 0, WORLD / 2);
+setGun(heroes[0], 'rifle'); setGun(heroes[1], 'pistol');
 for (const h of heroes) menuScene.add(h.root);
-const menuCam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 1000);
+const menuCam = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 900);
 let menuT = 0;
 function updateMenuScene(dt) {
   menuT += dt;
-  const a = menuT * 0.12;
-  menuCam.position.set(WORLD / 2 + Math.sin(a) * 9, 3.5, WORLD / 2 + Math.cos(a) * 9);
-  menuCam.lookAt(WORLD / 2, 1.4, WORLD / 2);
+  const a = Math.sin(menuT * 0.15) * 0.6;
+  menuCam.position.set(WORLD / 2 + Math.sin(a) * 6.5, 1.6, WORLD / 2 + Math.cos(a) * 6.5);
+  menuCam.lookAt(WORLD / 2, 1.5, WORLD / 2);
   heroes.forEach((h, i) => {
-    h.root.rotation.y = a + Math.PI + (i ? -0.3 : 0.3);
-    animateHumanoid(h, dt, { moving: false });
-    h.armR.rotation.x = Math.sin(menuT * 3 + i) * 0.4 - (i ? 2.6 : 0);
+    h.root.rotation.y = a + (i ? -0.35 : 0.35);
+    animateHumanoid(h, dt, { moving: false, armed: true });
   });
 }
 
@@ -166,7 +162,7 @@ function buildCards() {
     b.className = 'card nav';
     b.dataset.cls = c.id;
     b.innerHTML = `<h3 style="color:#${c.color.toString(16).padStart(6, '0')}">${c.name}</h3>
-      <div class="stats">❤ ${c.hp} Leben · ${c.speed >= 6 ? 'schnell' : 'gemütlich'} · Wiederbeleben ${c.reviveTime}s</div>
+      <div class="stats">❤ ${c.hp} Leben · ${c.speed >= 8 ? 'sehr schnell' : 'schnell'} · Wiederbeleben ${c.reviveTime}s</div>
       <div>${c.desc}</div>
       <div class="ab"><span class="tag">RB</span><b>${c.a1.name}</b> – ${c.a1.desc}</div>
       <div class="ab"><span class="tag">LB</span><b>${c.a2.name}</b> – ${c.a2.desc}</div>`;
@@ -219,13 +215,13 @@ $('btn-copy').onclick = async () => {
 function lockPointer() {
   try { const p = canvas.requestPointerLock?.(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* ignorieren */ }
 }
-window.__tc = { get game() { return game; } };
+window.__tc = { get game() { return game; }, view, renderer };
 function startGame(classes) {
   hideScreens();
   hud.show(true);
   paused = false;
   game = new Game({
-    net: mode === 'solo' ? null : net, isHost: mode !== 'client', classes, hud, input,
+    net: mode === 'solo' ? null : net, isHost: mode !== 'client', classes, hud, input, env: view.envMap,
     onEnd: (stats) => showEnd(stats),
   });
   input.lockEnabled = true;
@@ -250,9 +246,9 @@ function showEnd(stats) {
   input.lockEnabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
   const m = Math.floor(stats.time / 60), s = stats.time % 60;
-  $('end-title').textContent = 'IHR SEID RAUS!';
+  $('end-title').textContent = 'SYSTEM VERLASSEN';
   $('end-stats').innerHTML = `<div><span>Zeit</span><b>${m}:${String(s).padStart(2, '0')} min</b></div>` +
-    stats.kills.map((k) => `<div><span>P${k.id + 1} ${k.cls}</span><b>${k.kills} K.O.s</b></div>`).join('');
+    stats.kills.map((k) => `<div><span>P${k.id + 1} ${k.cls}</span><b>${k.kills} gelöscht</b></div>`).join('');
   $('btn-end-lobby').classList.toggle('hidden', mode === 'client');
   showScreen('end');
 }
@@ -285,30 +281,53 @@ document.addEventListener('pointerlockchange', () => {
 // ---------- Loop ----------
 addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
-  comic.setSize();
+  view.setSize();
   menuCam.aspect = innerWidth / innerHeight; menuCam.updateProjectionMatrix();
   if (game) game.resize(innerWidth, innerHeight);
 });
 addEventListener('gamepadconnected', () => { globalToast('🎮 Controller verbunden!', 2); unlockAudio(); });
 addEventListener('pointerdown', unlockAudio, { once: true });
 
+// Automatische Auflösung: hält die Bildrate flüssig, auch auf schwächeren Grafikchips
+const MAX_PR = Math.min(devicePixelRatio, 1.5);
+let pixelRatio = MAX_PR, fpsT = 0, fpsN = 0;
+function setPixelRatio(pr) {
+  pixelRatio = pr;
+  renderer.setPixelRatio(pr);
+  renderer.setSize(innerWidth, innerHeight);
+  view.setSize();
+}
+function adaptResolution(realDt) {
+  if (window.__tcFixPR) return;
+  fpsT += realDt; fpsN++;
+  if (fpsT < 1.5) return;
+  const fps = fpsN / fpsT;
+  fpsT = 0; fpsN = 0;
+  if (fps < 15 || document.hidden) return; // Fenster im Hintergrund gedrosselt: nichts ändern
+  if (fps < 50 && pixelRatio > 0.55) setPixelRatio(Math.max(0.55, pixelRatio * 0.82));
+  else if (fps > 58 && pixelRatio < MAX_PR) setPixelRatio(Math.min(MAX_PR, pixelRatio * 1.07));
+}
+
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const realDt = (now - last) / 1000;
+  const dt = Math.min(0.05, realDt);
   last = now;
+  if (realDt < 0.5) adaptResolution(realDt);
   input.poll(dt);
   if (gtoastT > 0) { gtoastT -= dt; if (gtoastT <= 0) $('global-toast').classList.remove('show'); }
   if (game) {
     if (input.pressed('pause') && !game.ended && now - pauseChangedAt > 300) setPaused(!paused);
     if (paused || game.ended) menuNav();
     if (!(paused && mode === 'solo')) game.update(dt);
-    comic.impact = game.fx.impact;
-    comic.render(game.scene, game.camera, dt);
+    view.bt = game.btAmount;
+    view.hurt = game.fx.hurt;
+    view.render(game.scene, game.camera, dt);
   } else {
     menuNav();
     updateMenuScene(dt);
-    comic.impact = 0;
-    comic.render(menuScene, menuCam, dt);
+    view.bt = 0; view.hurt = 0;
+    view.render(menuScene, menuCam, dt);
   }
   requestAnimationFrame(frame);
 }
@@ -316,7 +335,7 @@ function frame(now) {
 // Einladungslink ?join=CODE
 const params = new URLSearchParams(location.search);
 const joinCode = params.get('join');
-document.fonts?.load('40px Bangers').finally(() => {
+document.fonts?.load('40px "Share Tech Mono"').finally(() => {
   if (joinCode) { mode = 'client'; showScreen('join'); $('join-code').value = joinCode.toUpperCase(); connectTo(joinCode); }
   else showScreen('main');
 });

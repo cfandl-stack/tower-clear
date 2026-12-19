@@ -26,7 +26,9 @@ export class Input {
     addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === canvas) { this.mdx += e.movementX; this.mdy += e.movementY; this.usingGamepad = false; }
     });
+    canvas.addEventListener('auxclick', (e) => e.preventDefault());
     canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 1) e.preventDefault();
       if (this.lockEnabled && document.pointerLockElement !== canvas) { try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* ignorieren */ } }
       this.mouse.add(e.button);
     });
@@ -38,7 +40,7 @@ export class Input {
   poll(dt) {
     const s = {
       moveX: 0, moveY: 0, lookX: 0, lookY: 0,
-      fire: false, aim: false, a1: false, a2: false, interact: false, swap: false, dodge: false, melee: false, pause: false,
+      fire: false, aim: false, a1: false, a2: false, interact: false, swap: false, jump: false, dash: false, melee: false, focus: false, pause: false,
       up: false, down: false, left: false, right: false, confirm: false, back: false,
     };
     const k = this.keys;
@@ -54,7 +56,9 @@ export class Input {
     s.a1 = k.has('KeyE'); s.a2 = k.has('KeyQ');
     s.interact = k.has('KeyF');
     s.swap = k.has('KeyR') || this.wheel !== 0; this.wheel = 0;
-    s.dodge = k.has('Space'); s.melee = k.has('KeyV');
+    s.jump = k.has('Space'); s.dash = k.has('ShiftLeft') || k.has('ShiftRight');
+    s.melee = k.has('KeyV') || this.mouse.has(3) || this.mouse.has(4);
+    s.focus = k.has('KeyC') || this.mouse.has(1);
     s.pause = k.has('Escape') || k.has('KeyP');
     s.up = k.has('ArrowUp'); s.down = k.has('ArrowDown'); s.left = k.has('ArrowLeft'); s.right = k.has('ArrowRight');
     s.back = k.has('Escape');
@@ -76,7 +80,8 @@ export class Input {
       s.fire ||= v(7) > 0.3; s.aim ||= v(6) > 0.3;
       s.a1 ||= b(5); s.a2 ||= b(4);
       s.interact ||= b(2); s.swap ||= b(3);
-      s.dodge ||= b(0); s.melee ||= b(1);
+      s.jump ||= b(0); s.dash ||= b(1);
+      s.melee ||= b(11); s.focus ||= b(10);
       s.pause ||= b(9);
       s.up ||= b(12) || ly < -0.6; s.down ||= b(13) || ly > 0.6;
       s.left ||= b(14) || lx < -0.6; s.right ||= b(15) || lx > 0.6;

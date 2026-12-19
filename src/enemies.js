@@ -27,7 +27,7 @@ export class Enemy {
     this.model = makeEnemyModel(type);
     this.model.root.position.set(x, 0, z);
     scene.add(this.model.root);
-    const h = 2.35 * (this.model.size || 1) + 0.2;
+    const h = 2.05 * (this.model.size || 1) + 0.2;
     const w = type === 'boss' ? 0 : 0.9 * Math.max(1, this.model.size * 0.8);
     this.barW = w;
     this.barBg = new THREE.Sprite(barBgMat); this.barBg.scale.set(w + 0.06, 0.14, 1); this.barBg.position.y = h;
@@ -46,7 +46,7 @@ export class Enemy {
       (this.moving ? 16 : 0);
   }
 
-  updateVisual(dt, isHost, time) {
+  updateVisual(dt, wdt, isHost, time) {
     if (!isHost) {
       const k = 1 - Math.exp(-15 * dt);
       this.x += (this.netX - this.x) * k;
@@ -60,11 +60,12 @@ export class Enemy {
     const m = this.model;
     m.root.position.set(this.x, 0, this.z);
     m.root.rotation.y = this.rot;
-    animateHumanoid(m, dt, {
+    animateHumanoid(m, wdt, {
       moving: (fl & 16) !== 0, speed: this.def.speed / 3.5,
-      armed: this.type === 'guard', windup: (fl & 1) !== 0, punch: (fl & 8) !== 0,
+      armed: this.type === 'guard', windup: (fl & 1) !== 0, punch: (fl & 8) !== 0 && this.type !== 'guard', firing: (fl & 8) !== 0,
     });
     m.body.rotation.z = fl & 2 ? Math.sin(time * 25) * 0.18 : 0;
+    if (this.type === 'bomber') m.root.visible = Math.random() > 0.04; // Virus flackert
     this.flash = Math.max(0, this.flash - dt);
     const blink = (fl & 4) !== 0 && Math.floor(time * 12) % 2 === 0;
     setFlash(m, this.flash > 0 || blink);
@@ -127,10 +128,11 @@ export function enemyAI(e, g, dt) {
         if (e.timer <= 0) {
           e.state = 'attack'; e.timer = 0.3;
           if (d.kind === 'brute') {
-            for (const p of g.players) if (g.isTargetable(p) && Math.hypot(p.x - e.x, p.z - e.z) < d.range + 0.6) g.hurtPlayer(p, e.dmg, e.x, e.z);
-            g.fxAll({ k: 'ring', x: e.x, z: e.z, r: d.range + 0.4, c: 0x9b5de5 });
-            g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'STAMPF!', c: '#c77dff' });
-          } else if (dist < d.range + 0.5) {
+            // Stampfer: Schockwelle am Boden, Springen weicht aus
+            for (const p of g.players) if (g.isTargetable(p) && g.reach(p, 0.6) && Math.hypot(p.x - e.x, p.z - e.z) < d.range + 0.6) g.hurtPlayer(p, e.dmg, e.x, e.z);
+            g.fxAll({ k: 'ring', x: e.x, z: e.z, r: d.range + 0.4, c: 0xff5a5a });
+            g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'STAMPF', c: '#ff8080' });
+          } else if (dist < d.range + 0.5 && g.reach(tgt, 1.3)) {
             g.hurtPlayer(tgt, e.dmg, e.x, e.z);
           }
         }
@@ -162,7 +164,7 @@ export function enemyAI(e, g, dt) {
     case 'bomber': {
       if (dist < 1.9) {
         e.state = 'fuse'; e.timer = 0.55;
-        g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'TSSS!', c: '#ff4d2e' });
+        g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'ÜBERLAST', c: '#ff5a5a' });
         break;
       }
       [mx, mz] = g.pathDir(e, tgt, los, dist, dx, dz);
@@ -197,10 +199,10 @@ function bossAI(e, g, dt, tgt, dist, dx, dz, los) {
   if (e.state === 'charge') {
     e.timer -= dt;
     for (const p of g.players) {
-      if (g.isTargetable(p) && !e.hitSet.has(p.id) && Math.hypot(p.x - e.x, p.z - e.z) < e.r + 0.7) {
+      if (g.isTargetable(p) && g.reach(p, 1.6) && !e.hitSet.has(p.id) && Math.hypot(p.x - e.x, p.z - e.z) < e.r + 0.7) {
         e.hitSet.add(p.id);
         g.hurtPlayer(p, e.dmg * 2.2, e.x, e.z);
-        g.fxAll({ k: 'text', x: p.x, z: p.z, w: 'RUMMS!', c: '#ffd60a' });
+        g.fxAll({ k: 'text', x: p.x, z: p.z, w: 'CRASH', c: '#ff8080' });
       }
     }
     if (e.timer <= 0) { e.state = 'move'; e.phaseT = 1.5 * rm; }
@@ -232,7 +234,7 @@ function bossAI(e, g, dt, tgt, dist, dx, dz, los) {
     const r = Math.random();
     if (r < 0.35) { e.state = 'ring'; e.burst = enraged ? 4 : 3; e.timer = 0.3; }
     else if (r < 0.7 && los) { e.state = 'spray'; e.burst = enraged ? 16 : 10; e.timer = 0.3; }
-    else { e.state = 'chargeWind'; e.timer = 0.9; g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'GRRR!', c: '#ff4d2e' }); }
+    else { e.state = 'chargeWind'; e.timer = 0.9; g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'sudo rm -rf', c: '#ff8080' }); }
     return [0, 0, [dx, dz]];
   }
   if (dist > 7) { const p = g.pathDir(e, tgt, los, dist, dx, dz); return [p[0], p[1], null, 3.2]; }

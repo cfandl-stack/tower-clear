@@ -7,7 +7,8 @@ export class Hud {
     this.el = {};
     for (const id of ['hud', 'hud-floor', 'hud-enemies', 'hud-boss', 'hud-boss-fill', 'hud-partner', 'hud-partner-name', 'hud-partner-hp',
       'hud-partner-status', 'crosshair', 'hitmarker', 'prompt', 'revive-bar', 'revive-fill', 'hud-class', 'hud-hp', 'hud-hp-text', 'hud-armor',
-      'ab1', 'ab2', 'hud-weapon', 'hud-ammo', 'hud-slots', 'downed-overlay', 'downed-text', 'damage-vignette', 'speedlines', 'toast', 'transition', 'tr-title', 'tr-sub']) {
+      'ab1', 'ab2', 'hud-weapon', 'hud-ammo', 'hud-slots', 'downed-overlay', 'downed-text', 'damage-vignette', 'speedlines', 'toast', 'transition', 'tr-title', 'tr-sub',
+      'hud-focus', 'hud-focus-bar', 'hud-focus-key']) {
       this.el[id] = $(id);
     }
     this.cache = new Map();
@@ -51,8 +52,8 @@ export class Hud {
   transition(floor) {
     const th = THEMES[themeFor(floor)];
     this.el['tr-title'].textContent = floor === 0 ? 'LOBBY' : `STOCKWERK ${floor}`;
-    this.el['tr-sub'].textContent = floor === TOP_FLOOR ? 'Ihr wacht in Unterhosen auf. Keine Waffen. Nur ein Weg: nach unten!'
-      : floor === 0 ? 'Der CEO wartet. Zeit für die Kündigung!' : th.name;
+    this.el['tr-sub'].textContent = floor === TOP_FLOOR ? 'Ihr wacht im System auf. Keine Waffen. Nur ein Weg: nach unten.'
+      : floor === 0 ? 'Der Administrator wartet. Zeit, ihn zu löschen.' : th.name;
     this.el.transition.classList.remove('hidden');
     this.trT = floor === TOP_FLOOR ? 3.5 : 2;
   }
@@ -69,7 +70,7 @@ export class Hud {
     const p = g.local;
     const btn = g.input.usingGamepad ? BUTTONS.pad : BUTTONS.key;
     this.text('hud-floor', g.floor === 0 ? 'LOBBY' : `STOCKWERK ${g.floor}`);
-    this.text('hud-enemies', g.exitOpen ? (g.floor === 0 ? 'Ausgang offen! ▶' : 'Treppe offen! ▼') : `Gegner: ${g.enemiesLeft}`);
+    this.text('hud-enemies', g.exitOpen ? (g.floor === 0 ? 'Ausgang offen ▶' : 'Exit offen ▼') : `Gegner: ${g.enemiesLeft}`);
     this.toggle('hud-enemies', 'open', g.exitOpen);
     this.text('hud-class', `${p.cls.name}${p.armor > 0 ? ' 🛡' : ''}`);
     this.width('hud-hp', p.hp / p.maxHp);
@@ -91,7 +92,12 @@ export class Hud {
     this.toggle('hud-ammo', 'empty', !w.melee && !(p.ammo[w.id] > 0));
     this.html('hud-slots', p.weapons.map((id, i) => `<span class="${i === p.cur ? 'active' : ''}">${WEAPONS[id].name}</span>`).join('') + `<span>${btn.swap}: wechseln</span>`);
     this.toggle('crosshair', 'aim', p.aiming);
-    this.toggle('speedlines', 'show', p.dodgeT > 0 || this.trT > 0);
+    this.toggle('speedlines', 'show', p.dashT > 0 || p.slideT > 0 || this.trT > 0);
+    this.width('hud-focus', p.focus / 100);
+    if (this.el['hud-focus-key'].textContent !== btn.focus) this.el['hud-focus-key'].textContent = btn.focus;
+    this.toggle('hud-focus-bar', 'ready', p.focus >= 25 && !g.bt.local);
+    this.toggle('hud-focus-bar', 'active', g.bt.local || g.bt.partner);
+    this.toggle('hud', 'bt', g.btAmount > 0.3);
     this.el.crosshair.classList.toggle('hidden', p.downed || p.dead);
 
     // Partner
@@ -100,7 +106,7 @@ export class Hud {
     if (q) {
       this.text('hud-partner-name', `P${q.id + 1} ${q.cls.name}`);
       this.width('hud-partner-hp', q.hp / q.maxHp);
-      this.text('hud-partner-status', q.dead ? 'Ausgeschieden (bis zum nächsten Stockwerk)' : q.downed ? `AM BODEN! Hilf ihm! (${q.bleed}s)` : g.net && !g.net.connected ? 'Verbindung weg' : '');
+      this.text('hud-partner-status', q.dead ? 'Ausgeschieden (bis zum nächsten Stockwerk)' : q.downed ? `OFFLINE! Neu starten! (${q.bleed}s)` : g.net && !g.net.connected ? 'Verbindung weg' : '');
     }
     // Boss
     this.el['hud-boss'].classList.toggle('hidden', g.bossFrac == null);
@@ -114,7 +120,7 @@ export class Hud {
 
     // Am Boden
     this.el['downed-overlay'].classList.toggle('hidden', !(p.downed || p.dead));
-    if (p.downed) this.text('downed-text', q && !q.dead ? `Dein Partner kann dich wiederbeleben! Noch ${Math.ceil(p.bleed)} s` : 'Alle am Boden...');
+    if (p.downed) this.text('downed-text', q && !q.dead ? `Dein Partner kann dich neu starten! Noch ${Math.ceil(p.bleed)} s` : 'Alle offline...');
     else if (p.dead) this.text('downed-text', 'Ausgeschieden – du kommst im nächsten Stockwerk zurück.');
   }
 }

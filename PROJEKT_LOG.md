@@ -37,8 +37,10 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
 | Schießen | RT | linke Maustaste |
 | Anvisieren (Zoom) | LT | rechte Maustaste |
 | Fähigkeit 1 / 2 | RB / LB | E / Q |
-| Ausweichrolle | A | Leertaste |
-| Nahkampf | B | V |
+| Springen / Doppelsprung mit Flip / Wandsprung | A | Leertaste |
+| Dash (gehalten am Boden = Rutschen) | B | Shift |
+| Nahkampf / Flugtritt in der Luft | R3 | V |
+| Zeitlupe (Fokus) | L3 | C / mittlere Maustaste |
 | Aufheben / Wiederbeleben (halten) | X | F |
 | Waffe wechseln | Y | R / Mausrad |
 | Pause | Start | Esc |
@@ -61,3 +63,12 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
   veröffentlicht automatisch (.github/workflows/deploy.yml). Einladungslink über die Live-Seite getestet.
 - 2026-12-18: Neue Kostüme: Bollwerk = Wikinger-Hörnerhelm, Schnauzer, Herzchen-Boxershorts, Handtuch-Umhang; Techniker = Entchen-Schwimmring, Propellermütze, Taucherbrille + Schnorchel, Socken in Sandalen. Spieler 2 bekommt andere Farben.
 - 2026-12-18: Eigener Look 'gedruckter Comic': Nachbearbeitungs-Shader (src/comic.js) mit Tusche-Linien (Tiefen- und Farbkanten), Ben-Day-Rasterpunkten in Schatten, Schraffur, Papierkörnung, Farbversatz, Impact-Frames bei Explosionen/K.O.; Comic-Himmel mit Rasterpunkten, warmer Horizont-Nebel, Panel-Rahmen, Speedlines beim Ausweichen. ~57 FPS.
+- 2026-12-19: **Umbau auf Matrix-Thema** (Comic-Filter entfernt, src/comic.js gelöscht – bleibt in der Git-Historie).
+  - Look: dunkel, grünstichig, Code-Regen-Himmel, Bloom/Glühen, Scanlines, Vignette, leuchtende Bodenraster und Wandleisten (src/render.js). Schrift Share Tech Mono, HUD im Terminal-Stil.
+  - Figuren: schlank, lange schwarze Mäntel, Mini-Sonnenbrillen; Bollwerk glatzköpfig mit Kinnbart, Techniker mit Visier und Rucksack-Rechner. Arme per 2-Knochen-IK, Pistolen beidhändig, Gewehre korrekt angelegt.
+  - Gegner: Agent (Anzug), SWAT, Virus (Bomber), Hüne, Boss „Der Administrator“.
+  - Bewegung: Beschleunigung/Schwung, Sprung + Doppelsprung mit Flip (Richtung je nach Eingabe), Dash (Boden + Luft, Unverwundbarkeitsfenster), Rutschen, Wandlauf + Wandsprung, Flugtritt, auf Hindernisse springen. Springen lässt Kugeln unten durch, Rutschen oben drüber. Knappes Ausweichen gibt Fokus („AUSGEWICHEN“). Nachbilder bei Stunts.
+  - Gemeinsame Zeitlupe: Fokus-Leiste (Treffer, Kills, Stunts laden sie); wer sie zündet, verlangsamt Gegner und Kugeln für beide, Spieler bleiben schnell. Ton wird tiefer und dumpfer.
+  - Leistung: Phong- statt PBR-Materialien, kein MSAA, Bloom in halber Auflösung, Himmel nur wo sichtbar, automatische Auflösungsanpassung (Ziel ≥ 50 FPS). Gemessen auf Intel UHD (integriert): vorher ~35 FPS, mit den Änderungen ~57 FPS bei fester Auflösung (Test mit sichtbarem Fenster).
+  - Getestet (Browser, Solo + Online mit 2 Tabs): Sprung/Flip/Dash/Rutschen/Wandlauf, Zeitlupe inkl. Synchronisation zum Partner, Flip wird beim Partner abgespielt, Schießen/Kills/Ausgang, Stockwerke 7/4/1/0 mit allen Gegnertypen ohne Fehler.
+  - Nicht getestet: echter Controller, Spielgefühl der Bewegung über längere Zeit (Werte in src/config.js → MOVE anpassbar).
