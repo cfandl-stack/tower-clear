@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CELL, TOP_FLOOR, WEAPONS, ENEMY_TYPES, NET_RATE, PLAYER_R, BUTTONS, MOVE, clamp, r2, lerpAngle } from './config.js';
+import { CELL, TOP_FLOOR, WEAPONS, ENEMY_TYPES, NET_RATE, PLAYER_R, BUTTONS, MOVE, COMBO, COMBO_WINDOW, WALL_H, clamp, r2, lerpAngle } from './config.js';
 import { RNG } from './rng.js';
 import { Level, pushOutOfBox } from './level.js';
 import { Player } from './player.js';
@@ -10,7 +10,6 @@ import { makeCity, makeTower } from './city.js';
 import { sfx, setSlowmo } from './audio.js';
 import { setupScene } from './render.js';
 
-const KO_WORDS = ['GELÖSCHT', 'ERROR 404', 'SEGFAULT', 'KILL -9', '0xDEAD', 'TERMINIERT'];
 const NORMALS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const BULLET_Y = 1.2;
 
@@ -32,7 +31,7 @@ export class Game {
     this.players = classes.map((c, i) => new Player(i, c, i === this.localId, this.scene));
     this.local = this.players[this.localId];
     this.partner = this.players.find((p) => p !== this.local) || null;
-    for (const p of this.players) p.onGhost = (pl) => this.fx.ghost(pl.model, pl.id === 0 ? 0x3dff7a : 0xffc04d);
+    for (const p of this.players) p.onGhost = (pl) => this.fx.ghost(pl.model, pl.id === 0 ? 0x8fd3ff : 0xffc98a);
 
     this.enemies = new Map(); this.projectiles = new Map(); this.pickups = new Map();
     this.walls = new Map(); this.turrets = new Map(); this.healZones = new Map();
@@ -43,7 +42,7 @@ export class Game {
     this.camYaw = Math.PI / 4; this.camPitch = 0.15; this.aimBlend = 0;
     this.camPos = new THREE.Vector3(); this.camY = 0; this.camRoll = 0; this.fovKick = 0;
     this.prompt = ''; this.reviveProg = 0;
-    this.bt = { local: false, partner: false }; this.worldScale = 1;
+    this.bt = { local: false, partner: false }; this.worldScale = 1; this.hitStop = 0; this.pulse = 0;
     this.startTime = performance.now();
 
     if (isHost) this.startFloor(TOP_FLOOR);
@@ -166,15 +165,17 @@ export class Game {
     if (this.ended) return;
     this.time += dt;
     this.updateBulletTime(dt);
-    const wdt = dt * this.worldScale;
+    const hs = this.hitStop > 0 ? 0.06 : 1; // Trefferstopp: Welt kurz einfrieren
+    this.hitStop = Math.max(0, this.hitStop - dt);
+    const wdt = dt * this.worldScale * hs;
     this.wtime += wdt;
     if (this.loaded) {
-      this.updateLocalPlayer(dt);
+      this.updateLocalPlayer(dt * (hs < 1 ? 0.35 : 1));
       if (this.isHost) this.hostUpdate(dt, wdt);
       this.updateProjectiles(wdt, dt);
       this.updateWorldObjects(dt, wdt);
     }
-    for (const p of this.players) p.updateVisual(dt);
+    for (const p of this.players) p.updateVisual(dt * (hs < 1 ? 0.35 : 1));
     for (const e of this.enemies.values()) e.updateVisual(dt, wdt, this.isHost, this.wtime);
     this.fx.update(dt);
     if (this.loaded) this.updateCamera(dt);
@@ -212,7 +213,8 @@ export class Game {
       if (p.focus <= 0 || !p.standing) { p.focus = Math.max(0, p.focus); this.setBulletTime(false); }
     }
     const any = this.bt.local || this.bt.partner;
-    const target = any ? MOVE.btScale : 1;
+    let target = any ? MOVE.btScale : 1;
+    if (this.pulse > 0) { this.pulse -= dt; target = Math.min(target, 0.35); } // kurzer Zeitlupen-Puls beim Finisher
     this.worldScale += (target - this.worldScale) * (1 - Math.exp(-9 * dt));
     for (const pl of this.players) pl.btGhost = any;
     setSlowmo(1 - (this.worldScale - MOVE.btScale) / (1 - MOVE.btScale));
@@ -234,9 +236,15 @@ export class Game {
     }
     p.cd1 = Math.max(0, p.cd1 - dt); p.cd2 = Math.max(0, p.cd2 - dt);
     p.fireCd -= dt; p.meleeCd -= dt; p.dashCd -= dt; p.wallCd -= dt; p.coyote -= dt;
+    if (p.comboStep < 0) { p.comboWindow -= dt; if (p.comboWindow <= 0) p.comboLast = -1; }
     p.dodgeT = Math.max(0, p.dodgeT - dt);
     this.prompt = '';
     if (p.dead) { p.moving = false; this.reviveProg = 0; return; }
+    // Sicherheitsnetz: ungültige Werte (NaN) nie weiterlaufen lassen
+    if (!Number.isFinite(this.camYaw)) this.camYaw = 0;
+    if (!Number.isFinite(p.x + p.z + p.y + p.vx + p.vz + p.vy)) {
+      const sp = this.level.spawn[p.id]; p.x = sp.x; p.z = sp.z; p.y = 0; p.vx = p.vz = p.vy = 0; p.resetMotion();
+    }
 
     const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)], r = [-f[1], f[0]];
     let ix = 0, iz = 0;
@@ -249,7 +257,7 @@ export class Game {
     if (act && inp.pressed('focus')) this.setBulletTime(!this.bt.local);
     if (act && inp.pressed('jump')) this.doJump(p, ix, iz, ilen, base);
     if (act && inp.pressed('dash')) this.doDash(p, ix, iz, ilen, f);
-    if (act && inp.pressed('melee') && p.meleeCd <= 0) this.doMelee(p);
+    if (act && inp.pressed('melee')) this.doMelee(p);
 
     // --- horizontale Bewegung
     if (p.dashT > 0) {
@@ -282,6 +290,8 @@ export class Game {
         p.vx = (nx / nl) * sp; p.vz = (nz / nl) * sp;
       }
       if (sp < 4.5 || !p.grounded || (!s.dash && p.slideT < MOVE.slideT - 0.3)) p.slideT = 0;
+    } else if (p.comboStep >= 0) {
+      this.updateCombo(p, dt);
     } else if (p.wall) {
       this.updateWallrun(p, dt);
     } else {
@@ -310,6 +320,8 @@ export class Game {
     if (!p.wall && !(p.dashT > 0 && !p.grounded) && !(p.flyKick && p.kickT > 0)) p.vy -= MOVE.gravity * (p.vy < 0 ? 1.3 : 1) * dt;
     p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt;
     this.level.collidePlayer(p, PLAYER_R);
+    const ceil = WALL_H - 1.95;
+    if (p.y > ceil) { p.y = ceil; if (p.vy > 0) p.vy = 0; }
     if (p.y < 1.3) {
       for (const e of this.enemies.values()) {
         const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz), min = e.r + PLAYER_R;
@@ -331,8 +343,14 @@ export class Game {
     if (!p.grounded && !p.wall && p.dashT <= 0 && !p.flyKick && p.wallCd <= 0 && p.y > 0.35 && hsp > 5 && ilen > 0.3 && act) this.tryWallrun(p, hsp);
 
     p.moving = hsp > 0.8;
+    // Schritte
+    if (p.grounded && hsp > 2 && p.slideT <= 0 && p.comboStep < 0) {
+      p.stepAcc = (p.stepAcc || 0) + hsp * dt;
+      if (p.stepAcc > 1.75) { p.stepAcc = 0; sfx.step(clamp(hsp / 8, 0.5, 1)); }
+    }
     const shooting = (s.fire || p.firingT > 0) && !p.downed;
-    if ((p.aiming || shooting) && !paused) p.yaw = lerpAngle(p.yaw, this.camYaw, 1 - Math.exp(-25 * dt));
+    if (p.comboStep >= 0) { /* Blickrichtung kommt von der Kombo */ }
+    else if ((p.aiming || shooting) && !paused) p.yaw = lerpAngle(p.yaw, this.camYaw, 1 - Math.exp(-25 * dt));
     else if (p.moving && p.flipT <= 0) p.yaw = lerpAngle(p.yaw, Math.atan2(p.vx, p.vz), 1 - Math.exp(-14 * dt));
     if (p.wall) this.gainFocus(3 * dt);
 
@@ -356,6 +374,7 @@ export class Game {
   }
 
   doJump(p, ix, iz, ilen, base) {
+    p.comboStep = -1;
     if (p.slideT > 0 && p.grounded) {
       // Sprung aus dem Slide: Schwung mitnehmen
       p.slideT = 0; p.vy = MOVE.jump * 0.95; p.grounded = false; p.jumps = 1;
@@ -403,6 +422,7 @@ export class Game {
   doDash(p, ix, iz, ilen, f) {
     if (p.dashCd > 0) return;
     if (!p.grounded && p.airDash <= 0 && !p.wall) return;
+    p.comboStep = -1;
     const dir = ilen > 0.15 ? [ix / ilen, iz / ilen] : [f[0], f[1]];
     if (p.wall) this.endWallrun(p);
     if (!p.grounded) p.airDash--;
@@ -426,7 +446,7 @@ export class Game {
       // Wand rechts oder links von der Laufrichtung?
       const rx = -tz, rz = tx;
       p.wall = (-n[0] * rx + -n[1] * rz) > 0 ? 1 : -1;
-      p.vy = Math.max(p.vy, 3);
+      p.vy = Math.max(p.vy, MOVE.wallClimb);
       p.jumps = 1; p.airDash = 1; p.flipT = 0;
       sfx.wallrun();
       return;
@@ -435,7 +455,7 @@ export class Game {
 
   updateWallrun(p, dt) {
     p.wallT -= dt;
-    p.vy -= MOVE.gravity * 0.22 * dt;
+    p.vy -= MOVE.gravity * 0.28 * dt;
     if (p.wallT <= 0 || !this.level.hasWall(p.x, p.z, PLAYER_R, p.wallN)) this.endWallrun(p);
   }
 
@@ -495,7 +515,7 @@ export class Game {
   }
 
   fireWeapon(p, w) {
-    if (w.melee) { if (p.meleeCd <= 0) this.doMelee(p); return; }
+    if (w.melee) { this.doMelee(p); p.fireCd = 0.1; return; }
     const ammo = p.ammo[w.id] || 0;
     if (ammo <= 0) {
       p.fireCd = 0.35; sfx.click();
@@ -530,7 +550,7 @@ export class Game {
       end.set(ex, 1.2, ez);
       this.fx.tracer(muzzle, end);
       if (hit.enemy) this.hitEnemyLocal(hit.enemy, w.dmg, dx * w.knock, dz * w.knock, 0, ex, ez);
-      else if (hit.t < 70) this.fx.sparks(ex, 1.2, ez, 0xbfffd0, 2, 3);
+      else if (hit.t < 70) { this.fx.sparks(ex, 1.2, ez, 0xffd59a, 3, 4); this.fx.puff(ex, 1.2, ez); }
     }
     this.send('shot', { x: r2(muzzle.x), z: r2(muzzle.z), y: r2(my), e: ends, w: w.id });
   }
@@ -538,8 +558,8 @@ export class Game {
   hitEnemyLocal(e, dmg, kx, kz, stun, hx, hz) {
     e.flash = 0.1;
     const big = dmg >= 15;
-    this.fx.number(dmg, hx, 2.2, hz, big ? '#eaffb0' : '#bfffd0');
-    this.fx.sparks(hx, 1.3, hz, 0x7dffb0, 3, 4);
+    this.fx.number(dmg, hx, 2.2, hz, big ? '#ffe08a' : '#ffffff');
+    this.fx.sparks(hx, 1.3, hz, 0xfff0d0, 3, 4);
     this.hud.hit(e.hp - dmg <= 0);
     sfx.hit();
     this.gainFocus(dmg * 0.06);
@@ -553,31 +573,98 @@ export class Game {
     else this.send('rocket', data);
   }
 
-  // Nahkampf: am Boden ein Tritt, in der Luft ein fliegender Kick
+  // Nahkampf: am Boden eine Schlag-Kombo (5 Schläge), in der Luft ein Flugtritt
   doMelee(p) {
-    p.meleeCd = 1 / WEAPONS.fists.rate;
-    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)];
-    p.yaw = this.camYaw;
+    if (p.downed) return;
     if (!p.grounded && !p.wall) {
+      if (p.flyKick || p.meleeCd > 0) return;
+      p.meleeCd = 0.25;
+      const t = this.meleeTarget(p, 7);
+      const dir = t ? t.dir : [Math.sin(this.camYaw), Math.cos(this.camYaw)];
+      p.yaw = Math.atan2(dir[0], dir[1]);
       p.flyKick = true; p.kickT = MOVE.flyKickT; p.kickHit = new Set();
-      p.vx = f[0] * MOVE.flyKickSpeed; p.vz = f[1] * MOVE.flyKickSpeed; p.vy = -2.5;
+      p.vx = dir[0] * MOVE.flyKickSpeed; p.vz = dir[1] * MOVE.flyKickSpeed; p.vy = -2.5;
       p.dodgeT = Math.max(p.dodgeT, 0.15);
-      sfx.dodge();
+      sfx.swing(2);
       this.send('punch', {});
       return;
     }
-    p.kickT = 0.26; p.punchT = 0.18;
-    const dmg = WEAPONS.fists.dmg * p.cls.meleeMul;
-    let any = false;
+    // Läuft gerade ein Schlag? Dann den nächsten vormerken.
+    if (p.comboStep >= 0) {
+      const mv = COMBO[p.comboStep];
+      if (p.comboT > mv.dur * 0.25) p.comboQueued = true;
+      return;
+    }
+    const next = p.comboWindow > 0 && p.comboLast >= 0 ? (p.comboLast + 1) % COMBO.length : 0;
+    this.startCombo(p, next);
+  }
+
+  // Nächster Gegner in Blickrichtung (für Ausrichtung und Vorstoß)
+  meleeTarget(p, maxD) {
+    const f = [Math.sin(this.camYaw), Math.cos(this.camYaw)];
+    let best = null, bs = Infinity;
+    for (const e of this.enemies.values()) {
+      const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz);
+      if (d > maxD + e.r || d < 0.01) continue;
+      const dot = (dx * f[0] + dz * f[1]) / d;
+      if (dot < 0.15) continue;
+      const s = d * (1.7 - dot);
+      if (s < bs) { bs = s; best = { e, d, dir: [dx / d, dz / d] }; }
+    }
+    return best;
+  }
+
+  startCombo(p, i) {
+    const mv = COMBO[i];
+    p.comboStep = i; p.comboLast = i; p.comboT = 0; p.comboHit = false; p.comboQueued = false;
+    const t = this.meleeTarget(p, 5);
+    const dir = t ? t.dir : [Math.sin(this.camYaw), Math.cos(this.camYaw)];
+    p.comboDir = dir;
+    p.yaw = Math.atan2(dir[0], dir[1]);
+    // Vorstoß: bis knapp vor das Ziel, höchstens mv.lunge m/s
+    const gap = t ? Math.max(0, t.d - (t.e.r + 0.75)) : 0.5;
+    p.comboSpeed = Math.min(mv.lunge, gap / Math.max(0.05, mv.dur * mv.hit));
+    p.slideT = 0;
+    sfx.swing(i);
+    this.send('combo', { m: i });
+  }
+
+  updateCombo(p, dt) {
+    const mv = COMBO[p.comboStep];
+    p.comboT += dt;
+    const t = p.comboT / mv.dur;
+    const sp = t < mv.hit ? p.comboSpeed : p.comboSpeed * 0.1;
+    p.vx = p.comboDir[0] * sp; p.vz = p.comboDir[1] * sp;
+    if (!p.comboHit && t >= mv.hit) { p.comboHit = true; this.comboImpact(p, mv); }
+    if (t >= 1) {
+      p.comboStep = -1; p.comboWindow = COMBO_WINDOW;
+      if (p.comboQueued) this.startCombo(p, (p.comboLast + 1) % COMBO.length);
+    }
+  }
+
+  comboImpact(p, mv) {
+    const f = p.comboDir;
+    const dmg = WEAPONS.fists.dmg * p.cls.meleeMul * mv.dmg;
+    let hits = 0;
     for (const e of [...this.enemies.values()]) {
       const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz);
-      if (d > WEAPONS.fists.range + e.r || d < 0.01) continue;
-      if ((dx * f[0] + dz * f[1]) / d < 0.45) continue;
-      any = true;
-      this.hitEnemyLocal(e, dmg, (dx / d) * WEAPONS.fists.knock, (dz / d) * WEAPONS.fists.knock, 0.3, e.x, e.z);
+      if (d > mv.range + e.r) continue;
+      if (d > 0.01 && (dx * f[0] + dz * f[1]) / d < mv.arc) continue;
+      const nx = d > 0.01 ? dx / d : f[0], nz = d > 0.01 ? dz / d : f[1];
+      hits++;
+      this.hitEnemyLocal(e, dmg, nx * mv.knock, nz * mv.knock, mv.stun, e.x, e.z);
+      this.fxAll({ k: 'shock', x: r2(e.x - nx * e.r * 0.6), y: 1.35 + p.y, z: r2(e.z - nz * e.r * 0.6), dx: r2(nx), dz: r2(nz), s: mv.fin ? 1.6 : mv.id === 'spin' ? 1.1 : 0.8 });
     }
-    if (any) sfx.punch(); else sfx.dodge();
-    this.send('punch', {});
+    const hx = p.x + f[0] * 1.0, hz = p.z + f[1] * 1.0;
+    if (hits) {
+      this.hitStop = mv.fin ? 0.14 : 0.055;
+      this.fx.shake = Math.min(1, this.fx.shake + (mv.fin ? 0.35 : 0.08));
+      this.fovKick = mv.fin ? -8 : -3;
+      this.gainFocus(1.5 + hits);
+      if (mv.fin) { this.pulse = 0.45; this.fxAll({ k: 'ring', x: r2(hx), z: r2(hz), r: 4, c: 0xcfe9ff }); }
+    } else {
+      this.fx.shock(hx, 1.35 + p.y, hz, f[0], f[1], 0.35); // Luftverwirbelung auch ohne Treffer
+    }
   }
 
   flyKickHits(p) {
@@ -588,9 +675,15 @@ export class Game {
       p.kickHit.add(e.id);
       const nx = p.vx / MOVE.flyKickSpeed, nz = p.vz / MOVE.flyKickSpeed;
       this.hitEnemyLocal(e, dmg, nx * 16, nz * 16, 0.9, e.x, e.z);
-      this.fx.ring(e.x, e.z, 1.6, 0x7dffb0, 1.2);
+      this.fxAll({ k: 'shock', x: r2(e.x - nx * e.r * 0.6), y: 1.4 + p.y * 0.5, z: r2(e.z - nz * e.r * 0.6), dx: r2(nx), dz: r2(nz), s: 1.3 });
       this.fx.shake = Math.min(1, this.fx.shake + 0.15);
-      sfx.punch();
+      this.hitStop = 0.08;
+      // Abprallen: in der Luft weiter kombinieren
+      p.flyKick = false; p.kickT = 0; p.vy = 8; p.vx *= -0.25; p.vz *= -0.25;
+      p.airDash = 1; p.jumps = 1; p.meleeCd = 0.12;
+      this.startFlip(p, 1);
+      this.gainFocus(4);
+      break;
     }
   }
 
@@ -614,7 +707,7 @@ export class Game {
       }
       const fxd = { k: 'ring', x: r2(p.x + f[0] * 1.5), z: r2(p.z + f[1] * 1.5), r: 4.5, c: 0x29e0ff };
       this.playFx(fxd); this.send('fx', fxd);
-      const t = { k: 'text', x: fxd.x, z: fxd.z, w: 'KRAFTSTOSS', c: '#8af0ff' };
+      const t = { k: 'text', x: fxd.x, z: fxd.z, w: 'KRAFTSTOSS', c: '#cfe9ff' };
       this.playFx(t); this.send('fx', t);
       p.cd2 = p.cls.a2.cd;
     } else if (c === 'techniker' && n === 1) {
@@ -642,7 +735,7 @@ export class Game {
           this.send('revive', {});
           q.downed = false;
           sfx.revive();
-          this.fx.text('REBOOT', q.x, 2.6, q.z, { color: '#7dffb0', box: '#3dff7a', scale: 1.4 });
+          this.fx.text('WIEDER DA', q.x, 2.6, q.z, { color: '#ffffff', box: '#58c27d', scale: 1.3 });
         }
       } else this.reviveProg = 0;
       return;
@@ -693,7 +786,7 @@ export class Game {
           p.weapons[slot] = d.w; p.cur = slot;
         }
         this.hud.toast(`${w.name}!`, 1.5);
-        this.fx.text(w.name.toUpperCase(), p.x, 2.8, p.z, { color: '#eaffb0', scale: 1.1 });
+        this.fx.text(w.name.toUpperCase(), p.x, 2.8, p.z, { color: '#ffffff', scale: 1.1 });
       }
       p.ammo[d.w] = Math.min(w.max, (p.ammo[d.w] || 0) + add);
     } else if (d.kind === 'ammo') {
@@ -701,7 +794,7 @@ export class Game {
       this.fx.text('+MUNITION', p.x, 2.6, p.z, { color: '#ffe27d', scale: 0.9 });
     } else if (d.kind === 'health') {
       p.hp = Math.min(p.maxHp, p.hp + 40);
-      this.fx.text('+40 HP', p.x, 2.6, p.z, { color: '#7dffb0', scale: 1 });
+      this.fx.text('+40 HP', p.x, 2.6, p.z, { color: '#ff8a8a', scale: 1 });
     } else if (d.kind === 'armor') {
       p.armor = Math.min(100, p.armor + 50);
       this.fx.text('+PANZERUNG', p.x, 2.6, p.z, { color: '#8ad0ff', scale: 1 });
@@ -753,7 +846,7 @@ export class Game {
         cx = tx + vx * kk; cz = tz + vz * kk;
       }
     }
-    cy = Math.max(0.4, cy);
+    cy = clamp(cy, 0.4, WALL_H - 0.3);
     this.camPos.set(cx, cy, cz);
     const sh = this.fx.shake * 0.25;
     this.camera.position.set(cx + (Math.random() - 0.5) * sh, cy + (Math.random() - 0.5) * sh, cz + (Math.random() - 0.5) * sh);
@@ -838,7 +931,7 @@ export class Game {
 
   alertEnemy(e) {
     e.alert = true;
-    if (Math.random() < 0.3) this.fxAll({ k: 'text', x: e.x, z: e.z, w: Math.random() < 0.5 ? 'ALARM' : 'EINDRINGLING', c: '#ff8080' });
+    if (Math.random() < 0.3) this.fxAll({ k: 'text', x: e.x, z: e.z, w: '!', c: '#ff8080' });
     for (const o of this.enemies.values()) if (!o.alert && Math.hypot(o.x - e.x, o.z - e.z) < 9) o.alert = true;
   }
 
@@ -891,7 +984,7 @@ export class Game {
     }
     if (e.type === 'boss') {
       for (const o of [...this.enemies.values()]) this.killEnemy(o, null, true);
-      this.broadcastToast('DER ADMINISTRATOR IST GELÖSCHT! Ab zum Ausgang!', 4);
+      this.broadcastToast('DER ADMINISTRATOR IST ERLEDIGT! Ab zum Ausgang!', 4);
     }
     this.enemiesLeft = this.enemies.size;
     if (this.enemiesLeft === 0 && !this.exitOpen) this.openExit();
@@ -902,7 +995,7 @@ export class Game {
     if (e) { this.enemies.delete(d.id); e.dispose(this.scene); }
     this.fx.derez(d.x, d.z, d.h || 1.8);
     if (!d.s) {
-      this.fx.text(KO_WORDS[(Math.random() * KO_WORDS.length) | 0], d.x, 2.6, d.z, { color: '#7dffb0', box: '#3dff7a', scale: 1.1 });
+      
       if (d.by === this.localId) { this.local.kills++; sfx.kill(); this.gainFocus(7); }
     }
   }
@@ -1041,7 +1134,7 @@ export class Game {
           if (!this.bodyHit(me, BULLET_Y, p.r) || me.dodgeT > 0) {
             p.nm = true;
             this.gainFocus(7);
-            this.fx.text('AUSGEWICHEN', me.x, 2.9 + me.y, me.z, { color: '#d6ffe3', scale: 0.7, life: 0.6 });
+            this.fx.text('KNAPP!', me.x, 2.9 + me.y, me.z, { color: '#ffffff', scale: 0.7, life: 0.6 });
             sfx.nearMiss();
           }
         }
@@ -1103,7 +1196,7 @@ export class Game {
     mesh.position.set(d.x, 0, d.z);
     this.scene.add(mesh);
     this.walls.set(d.id, { ...d, t: d.dur, mesh });
-    this.fx.text('FIREWALL', d.x, 3, d.z, { color: '#8af0ff', box: '#29e0ff', scale: 1.1 });
+    
     this.fx.ring(d.x, d.z, 3, 0x29e0ff);
   }
 
@@ -1112,7 +1205,7 @@ export class Game {
     mesh.position.set(d.x, 0, d.z);
     this.scene.add(mesh);
     this.turrets.set(d.id, { ...d, t: d.dur, mesh, fireT: 0.5, yaw: 0, target: null });
-    this.fx.text('SENTRY ONLINE', d.x, 2.4, d.z, { color: '#7dffb0', scale: 0.9 });
+    
   }
 
   createHealZone(d) {
@@ -1120,7 +1213,7 @@ export class Game {
     mesh.position.set(d.x, 0, d.z);
     this.scene.add(mesh);
     this.healZones.set(d.id, { ...d, t: d.dur, mesh });
-    this.fx.text('PATCH', d.x, 2.4, d.z, { color: '#7dffb0', box: '#3dff7a', scale: 1.1 });
+    
   }
 
   updateWorldObjects(dt, wdt) {
@@ -1162,7 +1255,8 @@ export class Game {
       sfx.boom(clamp(1 - dist / 50, 0.15, 1));
       this.fx.shake = Math.min(1, this.fx.shake + clamp(1 - dist / 20, 0, 0.8));
     } else if (d.k === 'ring') this.fx.ring(d.x, d.z, d.r, d.c);
-    else if (d.k === 'text') this.fx.text(d.w, d.x, 2.8, d.z, { color: d.c || '#7dffb0', scale: 1 });
+    else if (d.k === 'shock') { this.fx.shock(d.x, d.y, d.z, d.dx, d.dz, d.s); if (d.s > 0.7) sfx.punch(d.s > 1.2 ? 2 : 1, clamp(1 - dist / 30, 0.2, 1)); }
+    else if (d.k === 'text') this.fx.text(d.w, d.x, 2.8, d.z, { color: d.c || '#ffffff', scale: 1 });
   }
 
   playShot(d, local = false) {
@@ -1234,6 +1328,7 @@ export class Game {
       case 'heal': this.createHealZone(d); break;
       case 'shot': this.playShot(d); if (this.partner) this.partner.firingT = 0.2; break;
       case 'punch': if (this.partner) this.partner.punchT = 0.18; break;
+      case 'combo': if (this.partner) this.partner.playCombo(d.m); break;
       case 'fx': this.playFx(d); break;
       case 'bt': this.bt.partner = !!d.on; if (d.on) sfx.btOn(); break;
       case 'revive':

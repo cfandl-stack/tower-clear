@@ -18,21 +18,20 @@ export function mesh(geom, color, _outline = 0, mat = null) {
 }
 
 // ---------- Text-Sprites ----------
-export const FONT = '"Share Tech Mono", Consolas, monospace';
-export function makeTextSprite(text, { color = '#7dff9a', bg = null, size = 1, font = 56, stroke = '#001a08' } = {}) {
+export const FONT = '"Barlow Condensed", "Segoe UI", Arial, sans-serif';
+export function makeTextSprite(text, { color = '#ffffff', bg = null, size = 1, font = 56, stroke = 'rgba(0,0,0,0.85)' } = {}) {
   const c = document.createElement('canvas');
   const g = c.getContext('2d');
-  g.font = `${font}px ${FONT}`;
+  g.font = `600 ${font}px ${FONT}`;
   const w = Math.ceil(g.measureText(text).width) + 40;
   c.width = w; c.height = font + 36;
-  g.font = `${font}px ${FONT}`;
+  g.font = `600 ${font}px ${FONT}`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   if (bg) {
-    g.fillStyle = bg; g.strokeStyle = color; g.lineWidth = 4;
-    g.fillRect(4, 4, c.width - 8, c.height - 8); g.strokeRect(4, 4, c.width - 8, c.height - 8);
+    g.fillStyle = bg; g.fillRect(4, 4, c.width - 8, c.height - 8);
+  } else {
+    g.lineWidth = 6; g.strokeStyle = stroke; g.strokeText(text, c.width / 2, c.height / 2 + 2);
   }
-  g.lineWidth = 6; g.strokeStyle = stroke; g.strokeText(text, c.width / 2, c.height / 2 + 2);
-  g.shadowColor = color; g.shadowBlur = 14;
   g.fillStyle = color; g.fillText(text, c.width / 2, c.height / 2 + 2);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -265,7 +264,53 @@ function solveArm(arm, target, pole) {
 const wrap = (a) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2));
 const _wR = new THREE.Vector3(), _wL = new THREE.Vector3();
 
-// o: moving, speed, armed, punch, windup, downed, air, vy, slide, dash, wall (-1/0/1), kick, flip (Winkel), flipAxis, firing
+// ---------- Nahkampf-Kombo: Posen ----------
+const lerp3 = (a, b, e) => [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e];
+const easeOut = (t) => 1 - (1 - t) * (1 - t);
+const easeInOut = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+const G_R = [-0.17, 1.47, 0.2], G_L = [0.17, 1.5, 0.26]; // Deckung
+const STANCE = [0.3, 0.3, -0.35, 0.25]; // linker Fuß vorn: Oberschenkel/Knie rechts, links
+// m: 0 Gerade links, 1 Gerade rechts, 2 Ellbogen, 3 Drehtritt, 4 Finisher (Doppel-Handballen)
+function comboPose({ m, t, hit }) {
+  const e = t < hit ? Math.sin((t / hit) * Math.PI / 2) : Math.cos(((t - hit) / (1 - hit)) * Math.PI / 2);
+  const o = { rx: 0.12, rz: 0, ry: 0, py: HIP - 0.06, legs: STANCE, wR: G_R, wL: G_L, coat: 0.3 };
+  switch (m) {
+    case 0: o.wL = lerp3(G_L, [0.05, 1.53, 0.68], e); o.ry = -0.4 * e; break;
+    case 1: o.wR = lerp3(G_R, [-0.03, 1.52, 0.7], e); o.ry = 0.55 * e; o.legs = [0.45, 0.35, -0.3, 0.2]; break;
+    case 2: {
+      const s = t < hit ? t / hit : 1;
+      o.ry = -0.7 + 1.6 * easeOut(s);
+      o.wR = [0.12, 1.56, 0.16]; o.rz = 0.1; o.coat = 0.5;
+      break;
+    }
+    case 3: {
+      o.ry = -easeInOut(t) * Math.PI * 2;
+      o.rz = 0.4 * Math.sin(t * Math.PI); o.rx = -0.15;
+      const lift = Math.sin(Math.min(1, t * 1.25) * Math.PI);
+      o.legs = [-1.6 * lift, 0.1 + (1 - lift) * 0.8, 0.15, 0.3];
+      o.wR = [-0.5, 1.3, -0.05]; o.wL = [0.45, 1.4, 0.15];
+      o.py = HIP + 0.05 * lift; o.coat = 1.0;
+      break;
+    }
+    case 4: {
+      if (t < hit) {
+        const s = t / hit;
+        o.py = HIP - 0.22 * s; o.rx = -0.05;
+        o.wR = lerp3(G_R, [-0.2, 1.05, -0.08], s); o.wL = lerp3(G_L, [0.2, 1.05, -0.08], s);
+        o.legs = [0.3 + 0.6 * s, 0.3 + 0.9 * s, -0.2 - 0.6 * s, 0.2 + 0.9 * s];
+      } else {
+        const s = 1 - (t - hit) / (1 - hit);
+        o.py = HIP - 0.12; o.rx = 0.35 * s;
+        o.wR = lerp3([-0.18, 1.3, 0.3], [-0.1, 1.38, 0.72], s); o.wL = lerp3([0.18, 1.3, 0.3], [0.1, 1.38, 0.72], s);
+        o.legs = [0.7, 0.4, -0.9, 0.9]; o.coat = 0.8;
+      }
+      break;
+    }
+  }
+  return o;
+}
+
+// o: moving, speed, armed, punch, windup, downed, air, vy, slide, dash, wall (-1/0/1), kick, flip (Winkel), flipAxis, firing, combo {m, t, hit}
 export function animateHumanoid(h, dt, o = {}) {
   const moving = !!o.moving, air = !!o.air, slide = !!o.slide, dash = !!o.dash, wall = o.wall || 0, downed = !!o.downed;
   const flip = o.flip || 0, flipAxis = o.flipAxis || 'x';
@@ -275,6 +320,7 @@ export function animateHumanoid(h, dt, o = {}) {
   if (moving || wall) h.walk += dt * spd * 10;
   const s = moving || wall ? Math.sin(h.walk) : 0;
   const run = moving && !air && !slide && !dash;
+  const cb = o.combo && !downed ? comboPose(o.combo) : null;
 
   // --- Rumpf (Drehpunkt in der Hüfte)
   let rx = 0, rz = 0, py = HIP, bob = 0;
@@ -285,6 +331,9 @@ export function animateHumanoid(h, dt, o = {}) {
   else if (wall) { rz = -wall * 0.5; rx = 0.1; }
   else if (run) { rx = Math.min(0.22, 0.06 * spd); bob = Math.abs(s) * 0.06; }
   else if (o.windup) rx = -0.15;
+  if (cb) { rx = cb.rx; rz = cb.rz; py = cb.py; bob = 0; }
+  if (cb) h.spin.rotation.y = cb.ry;
+  else { h.spin.rotation.y = wrap(h.spin.rotation.y); L(h.spin.rotation, 'y', 0, kk); }
   if (flip && flipAxis === 'x') h.spin.rotation.x = rx + flip;
   else { h.spin.rotation.x = wrap(h.spin.rotation.x); L(h.spin.rotation, 'x', rx, kk); }
   if (flip && flipAxis === 'z') h.spin.rotation.z = rz + flip;
@@ -304,6 +353,7 @@ export function animateHumanoid(h, dt, o = {}) {
     const amp = Math.min(1.15, 0.55 + spd * 0.25);
     tR = s * amp; tL = -s * amp; kR = 0.1 + Math.max(0, s) * 1.5; kL = 0.1 + Math.max(0, -s) * 1.5;
   }
+  if (cb) [tR, kR, tL, kL] = cb.legs;
   const [lr, ll] = h.legs;
   L(lr.thigh.rotation, 'x', tR, kk); L(lr.knee.rotation, 'x', kR, kk);
   L(ll.thigh.rotation, 'x', tL, kk); L(ll.knee.rotation, 'x', kL, kk);
@@ -339,14 +389,15 @@ export function animateHumanoid(h, dt, o = {}) {
   else if (air) { _wR.set(-0.38, 1.4, 0.05); _wL.set(0.38, 1.4, 0.05); }
   else if (moving) { _wR.set(-0.21, 1.12, s * 0.34); _wL.set(0.21, 1.12, -s * 0.34); }
   else { _wR.set(-0.24, 0.9, 0.04); _wL.set(0.24, 0.9, 0.04); }
-  const ka = flip ? kk : 1 - Math.exp(-22 * dt);
+  if (cb) { _wR.set(cb.wR[0], cb.wR[1], cb.wR[2]); _wL.set(cb.wL[0], cb.wL[1], cb.wL[2]); pR = POLE_RUN_R; pL = POLE_RUN_L; }
+  const ka = cb ? 1 - Math.exp(-55 * dt) : flip ? kk : 1 - Math.exp(-22 * dt);
   const aR = h.arms[RS], aL = h.arms[-RS];
   aR.t.lerp(_wR, ka); aL.t.lerp(_wL, ka);
   solveArm(aR, aR.t, pR); solveArm(aL, aL.t, pL);
 
   // --- Mantel flattert
   if (h.coat) {
-    const v = downed ? 0 : slide ? 1.15 : dash ? 1.0 : wall ? 0.75 : air ? ((o.vy || 0) < 0 ? 0.85 : 0.5) : moving ? 0.3 + Math.sin(h.walk * 2) * 0.06 : 0.03;
+    const v = cb ? cb.coat : downed ? 0 : slide ? 1.15 : dash ? 1.0 : wall ? 0.75 : air ? ((o.vy || 0) < 0 ? 0.85 : 0.5) : moving ? 0.3 + Math.sin(h.walk * 2) * 0.06 : 0.03;
     L(h.coat.rotation, 'x', v, k);
   }
 }
@@ -372,15 +423,15 @@ export function makeGunModel(id) {
       box(0.05, 0.08, 0.24, 0x2a2d31, 0, 0.04, 0.08); box(0.045, 0.12, 0.06, 0x16181a, 0, -0.03, 0); break;
     case 'smg':
       box(0.07, 0.1, 0.4, 0x1d1f22, 0, 0.03, 0.12); box(0.04, 0.16, 0.06, 0x111111, 0, -0.08, 0.14); box(0.045, 0.11, 0.06, 0x16181a, 0, -0.05, 0);
-      box(0.02, 0.012, 0.18, glow(0x00ff66), 0, 0.085, 0.12); break;
+      break;
     case 'shotgun':
       box(0.07, 0.08, 0.36, 0x2b2420, 0, 0.0, -0.04); box(0.05, 0.05, 0.5, 0x1a1a1a, 0, 0.04, 0.38); box(0.06, 0.05, 0.16, 0x2b2420, 0, -0.01, 0.32); break;
     case 'rifle':
       box(0.07, 0.11, 0.52, 0x1c211e, 0, 0.03, 0.14); box(0.04, 0.16, 0.06, 0x111111, 0, -0.08, 0.16); box(0.035, 0.035, 0.24, 0x111111, 0, 0.04, 0.5);
-      box(0.06, 0.09, 0.2, 0x1c211e, 0, 0.0, -0.18); box(0.02, 0.012, 0.22, glow(0x00ff66), 0, 0.09, 0.14); break;
+      box(0.06, 0.09, 0.2, 0x1c211e, 0, 0.0, -0.18); break;
     case 'rocket': {
       const t = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.95, 14), stdMat(0x1f2622, metal)); t.rotation.x = Math.PI / 2; t.position.set(0, 0.06, 0.2); g.add(t);
-      const r = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.012, 6, 16), glow(0x00ff66)); r.position.set(0, 0.06, 0.66); g.add(r);
+      
       box(0.05, 0.12, 0.06, 0x111111, 0, -0.04, 0.08); break;
     }
     case 'turretGun':
@@ -398,17 +449,17 @@ export function makePickupModel(kind, w) {
   if (kind === 'weapon') {
     const g = makeGunModel(w); g.scale.setScalar(2.2); item.add(g);
   } else if (kind === 'health') {
-    item.add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.16), glow(0x3dff7a)));
-    item.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.16), glow(0x3dff7a)));
+    item.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.22), stdMat(0xf2f2ee, { rough: 0.4 })));
+    for (const [w, h] of [[0.08, 0.26], [0.26, 0.08]]) { const x = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.01), glow(0xd62828)); x.position.z = 0.115; item.add(x); }
   } else if (kind === 'ammo') {
     item.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.32, 0.34), stdMat(0x1d2420, { rough: 0.4, metal: 0.6 })));
-    const s = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.05, 0.36), glow(0xffd23f)); s.position.y = 0.06; item.add(s);
+    const s = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.05, 0.36), stdMat(0xc9a227, { rough: 0.4, metal: 0.6 })); s.position.y = 0.06; item.add(s);
   } else if (kind === 'armor') {
     item.add(new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.26), stdMat(0x24332b, { rough: 0.4, metal: 0.4 })));
     const s = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.28), glow(0x4fb8ff)); s.position.y = 0.05; item.add(s);
   }
-  const ringColor = { weapon: 0x00ff66, health: 0x3dff7a, ammo: 0xffd23f, armor: 0x4fb8ff }[kind];
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.68, 32), new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.85, side: THREE.DoubleSide }));
+  const ringColor = { weapon: 0xffffff, health: 0xff5a5a, ammo: 0xffd23f, armor: 0x6cc0ff }[kind];
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.68, 32), new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.03; root.add(ring);
   root.userData.item = item;
   return root;
@@ -439,7 +490,7 @@ export function makeTurretModel() {
   const head = new THREE.Group(); head.position.y = 1.0; g.add(head);
   head.add(new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.3, 0.45), stdMat(0x1a1f1c, { metal: 0.7, rough: 0.3 })));
   const barrel = makeGunModel('turretGun'); barrel.position.set(0, 0.02, 0.2); head.add(barrel);
-  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.06, 8, 6), glow(0x00ff66));
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), glow(0xff3b30));
   eye.position.set(0, 0.08, 0.23); head.add(eye);
   g.userData.head = head;
   return g;
@@ -447,12 +498,12 @@ export function makeTurretModel() {
 
 export function makeHealZoneModel(r) {
   const g = new THREE.Group();
-  const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 32), new THREE.MeshBasicMaterial({ color: 0x00ff66, transparent: true, opacity: 0.16, depthWrite: false }));
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(r, 32), new THREE.MeshBasicMaterial({ color: 0x7fe3a0, transparent: true, opacity: 0.14, depthWrite: false }));
   disc.rotation.x = -Math.PI / 2; disc.position.y = 0.04; g.add(disc);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.1, r, 48), new THREE.MeshBasicMaterial({ color: 0x00ff66, side: THREE.DoubleSide }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.1, r, 48), new THREE.MeshBasicMaterial({ color: 0x7fe3a0, side: THREE.DoubleSide, transparent: true, opacity: 0.7 }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.05; g.add(ring);
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.25, 0.3), stdMat(0x1a1f1c, { metal: 0.6, rough: 0.3 })); box.position.y = 0.13; g.add(box);
-  const plus = makeTextSprite('+', { color: '#3dff7a', size: 1.2 });
+  const plus = makeTextSprite('+', { color: '#7fe3a0', size: 1.2 });
   plus.position.y = 1.5; g.add(plus);
   g.userData.plus = plus;
   return g;
@@ -477,75 +528,96 @@ export function makeProjectileModel(kind) {
 }
 
 // ---------- Deko / Hindernisse (userData.h = begehbare Höhe) ----------
-export function makeDeco(kind, rng) {
+export function makeDeco(kind, rng, height = 6.2) {
   const g = new THREE.Group();
   const box = (w, h, d, c, x, y, z, o) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), c && c.isMaterial ? c : stdMat(c, o)); m.position.set(x, y, z); g.add(m); return m; };
+  const R = () => (rng ? rng.next() : Math.random());
   let top = 1;
   switch (kind) {
-    case 'desk':
-      box(1.8, 0.08, 1.0, 0x0e0f10, 0, 0.82, 0, { rough: 0.15, metal: 0.3 });
-      box(1.7, 0.74, 0.06, 0x1a1c1e, 0, 0.4, -0.42);
-      box(0.06, 0.78, 0.9, 0x1a1c1e, -0.82, 0.39, 0); box(0.06, 0.78, 0.9, 0x1a1c1e, 0.82, 0.39, 0);
-      box(0.66, 0.42, 0.04, 0x0a0a0a, 0, 1.12, -0.25, { rough: 0.2, metal: 0.5 });
-      box(0.6, 0.36, 0.01, glow(0x0f8f3a), 0, 1.12, -0.225);
-      box(0.08, 0.2, 0.08, 0x0a0a0a, 0, 0.94, -0.27);
-      top = 0.86;
+    case 'desk': {
+      const wood = R() < 0.5;
+      box(1.8, 0.05, 0.9, wood ? 0x9b7a55 : 0xe9e7e2, 0, 0.75, 0, { rough: 0.5, metal: 0 });
+      for (const sx of [-0.84, 0.84]) for (const sz of [-0.38, 0.38]) box(0.05, 0.73, 0.05, 0x8d9296, sx, 0.365, sz, { rough: 0.3, metal: 0.8 });
+      box(0.4, 0.55, 0.6, 0xb9bcbe, 0.6, 0.3, 0.05, { rough: 0.5, metal: 0.3 }); // Rollcontainer
+      box(0.6, 0.36, 0.03, 0x111214, 0, 1.06, -0.25, { rough: 0.3, metal: 0.4 });
+      box(0.56, 0.32, 0.005, new THREE.MeshBasicMaterial({ color: 0x5d7f99 }), 0, 1.06, -0.232);
+      box(0.06, 0.18, 0.06, 0x2a2c2e, 0, 0.86, -0.27);
+      box(0.45, 0.02, 0.15, 0x2a2c2e, 0, 0.785, 0.1);
+      // Bürostuhl
+      const ch = new THREE.Group(); ch.position.set(R() * 0.4 - 0.2, 0, 0.75); g.add(ch);
+      const cm = stdMat(0x2a2d31, { rough: 0.8 });
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.08, 0.46), cm); seat.position.y = 0.48; ch.add(seat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.55, 0.06), cm); back.position.set(0, 0.8, 0.22); ch.add(back);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8), stdMat(0x777b7f, { metal: 0.8, rough: 0.3 })); post.position.y = 0.24; ch.add(post);
+      top = 0.78;
       break;
-    case 'crate': {
-      const s = rng ? rng.range(1.2, 1.5) : 1.4;
-      box(s, s, s, 0x1d2622, 0, s / 2, 0, { rough: 0.45, metal: 0.7 });
-      box(s + 0.02, 0.05, s + 0.02, glow(0x00aa44), 0, s * 0.8, 0);
+    }
+    case 'crate': { // Stapel Umzugskartons
+      const cb = 0xa8875c;
+      const s = rng ? rng.range(0.6, 0.75) : 0.7;
+      box(s * 2, s, s * 1.6, cb, 0, s / 2, 0, { rough: 0.95 });
+      box(s * 1.3, s * 0.9, s * 1.2, 0x9c7c52, (R() - 0.5) * 0.3, s * 1.45, (R() - 0.5) * 0.2, { rough: 0.95 });
+      box(s * 2.02, 0.05, 0.12, 0xc9b28a, 0, s, 0, { rough: 0.6 }); // Klebeband
       g.rotation.y = rng ? rng.range(-0.3, 0.3) : 0;
-      top = s;
+      top = s * 1.9;
       break;
     }
     case 'plant': {
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.32, 0.7, 14), stdMat(0x111111, { rough: 0.2, metal: 0.4 })); pot.position.y = 0.35; g.add(pot);
-      const lm = stdMat(0x1f5a2e, { rough: 0.6 });
-      for (let i = 0; i < 7; i++) {
-        const l = new THREE.Mesh(new THREE.ConeGeometry(0.12, 1.1, 5), lm);
-        const a = (i / 7) * Math.PI * 2;
-        l.position.set(Math.sin(a) * 0.12, 1.15, Math.cos(a) * 0.12); l.rotation.set(Math.cos(a) * 0.4, 0, -Math.sin(a) * 0.4); g.add(l);
+      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.28, 0.62, 16), stdMat(R() < 0.5 ? 0xe8e4dc : 0x9a5a3a, { rough: 0.6 })); pot.position.y = 0.31; g.add(pot);
+      const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.02, 12), stdMat(0x3b2a1c, { rough: 1 })); soil.position.y = 0.6; g.add(soil);
+      const lm = stdMat(0x3d6b35, { rough: 0.7 });
+      for (let i = 0; i < 9; i++) {
+        const l = new THREE.Mesh(new THREE.ConeGeometry(0.11, 1.0 + R() * 0.4, 5), lm);
+        const a = (i / 9) * Math.PI * 2;
+        l.position.set(Math.sin(a) * 0.13, 1.1, Math.cos(a) * 0.13); l.rotation.set(Math.cos(a) * 0.45, 0, -Math.sin(a) * 0.45); g.add(l);
       }
       top = 1.75;
       break;
     }
-    case 'sofa':
-      box(1.8, 0.42, 0.9, 0x0b0b0c, 0, 0.3, 0.1, { rough: 0.25, metal: 0.2 });
-      box(1.8, 0.7, 0.22, 0x0b0b0c, 0, 0.6, -0.42, { rough: 0.25, metal: 0.2 });
-      box(0.2, 0.58, 0.9, 0x0b0b0c, -0.85, 0.4, 0.05, { rough: 0.25 }); box(0.2, 0.58, 0.9, 0x0b0b0c, 0.85, 0.4, 0.05, { rough: 0.25 });
-      top = 0.55;
-      break;
-    case 'tank': {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.3, 18), stdMat(0x1b2224, { metal: 0.8, rough: 0.3 })); base.position.y = 0.15; g.add(base);
-      const fluid = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 1.7, 18), new THREE.MeshBasicMaterial({ color: 0x0bd16a, transparent: true, opacity: 0.55 }));
-      fluid.position.y = 1.2; g.add(fluid);
-      const top2 = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.25, 18), stdMat(0x1b2224, { metal: 0.8, rough: 0.3 })); top2.position.y = 2.2; g.add(top2);
-      top = 2.33;
+    case 'sofa': {
+      const col = [0x5b6168, 0x7a6a58, 0x3f4a52][Math.floor(R() * 3)];
+      box(1.9, 0.42, 0.9, col, 0, 0.29, 0.08, { rough: 0.95 });
+      box(1.9, 0.6, 0.22, col, 0, 0.62, -0.38, { rough: 0.95 });
+      box(0.2, 0.62, 0.9, col, -0.9, 0.31, 0.04, { rough: 0.95 }); box(0.2, 0.62, 0.9, col, 0.9, 0.31, 0.04, { rough: 0.95 });
+      for (const sx of [-0.45, 0.45]) box(0.86, 0.12, 0.7, shadeHex(col, 1.12), sx, 0.56, 0.12, { rough: 0.95 });
+      top = 0.62;
       break;
     }
-    case 'rack': {
-      box(1.6, 2.5, 1.0, 0x0b0e0c, 0, 1.25, 0, { rough: 0.3, metal: 0.6 });
-      const colors = [0x00ff66, 0x00ff66, 0x2bd9ec, 0xff3b3b];
-      for (let i = 0; i < 12; i++) box(0.08, 0.04, 0.02, glow(colors[(i * 7) % 4]), -0.6 + (i % 6) * 0.24, 0.5 + Math.floor(i / 6) * 1.1, 0.51);
-      box(1.4, 0.02, 0.02, glow(0x00ff66), 0, 2.3, 0.51);
-      top = 2.5;
+    case 'tank': { // Laborschrank mit Glastüren
+      box(1.6, 2.2, 0.7, 0xe7eaea, 0, 1.1, 0, { rough: 0.4, metal: 0.2 });
+      box(1.5, 1.2, 0.02, stdMat(0xbfd6dd, { transparent: true, opacity: 0.35, rough: 0.05, metal: 0.5 }), 0, 1.45, 0.36);
+      for (let i = 0; i < 6; i++) box(0.12, 0.22, 0.12, [0x6fa8c7, 0xc9a24a, 0x8fc78a][i % 3], -0.55 + i * 0.22, 1.05 + (i % 2) * 0.55, 0.1, { rough: 0.1, metal: 0.2 });
+      box(1.62, 0.04, 0.72, 0x9ea3a5, 0, 0.85, 0, { metal: 0.6, rough: 0.3 });
+      top = 2.2;
       break;
     }
-    case 'pod': // Kapsel, in der ihr aufwacht
-      box(1.3, 0.4, 2.6, 0x101412, 0, 0.2, 0, { metal: 0.7, rough: 0.3 });
-      box(1.1, 0.12, 2.4, new THREE.MeshBasicMaterial({ color: 0x0bd16a, transparent: true, opacity: 0.7 }), 0, 0.42, 0);
-      for (const s of [-1, 1]) box(0.08, 0.6, 2.6, 0x161b18, 0.65 * s, 0.4, 0, { metal: 0.7, rough: 0.3 });
-      for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.4, 6), stdMat(0x0a0a0a)); c.position.set(-0.3 + i * 0.2, 1.1, -1.2); g.add(c); }
-      top = 0.6;
+    case 'rack': { // Serverschrank
+      box(1.6, 2.3, 1.0, 0x16181a, 0, 1.15, 0, { rough: 0.4, metal: 0.6 });
+      box(1.5, 2.15, 0.02, stdMat(0x2a2e31, { rough: 0.6, metal: 0.4 }), 0, 1.15, 0.5); // gelochte Tür
+      for (let u = 0; u < 14; u++) {
+        box(1.36, 0.1, 0.01, 0x24282b, 0, 0.25 + u * 0.14, 0.515, { rough: 0.5, metal: 0.5 });
+        if (R() < 0.7) box(0.02, 0.02, 0.01, new THREE.MeshBasicMaterial({ color: R() < 0.8 ? 0x58e070 : 0xffb347 }), -0.6 + R() * 0.2, 0.25 + u * 0.14, 0.522);
+      }
+      top = 2.3;
+      break;
+    }
+    case 'pod': // Liege, auf der ihr aufwacht
+      box(1.0, 0.45, 2.1, 0x8e9397, 0, 0.225, 0, { metal: 0.6, rough: 0.35 });
+      box(0.94, 0.16, 2.0, 0xeeeeea, 0, 0.53, 0, { rough: 0.9 });
+      box(0.6, 0.1, 0.35, 0xf6f6f2, 0, 0.66, -0.78, { rough: 0.9 });
+      { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.7, 6), stdMat(0xaab0b4, { metal: 0.8, rough: 0.3 })); st.position.set(0.62, 0.85, -0.9); g.add(st); }
+      box(0.14, 0.22, 0.05, stdMat(0xcfe3ea, { transparent: true, opacity: 0.7, rough: 0.1 }), 0.62, 1.55, -0.9);
+      top = 0.61;
       break;
     case 'pillar': {
-      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 3.4, 20), stdMat(0x141414, { rough: 0.12, metal: 0.3 })); p.position.y = 1.7; g.add(p);
-      for (const y of [0.3, 3.1]) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.77, 0.03, 6, 32), glow(0x00ff66)); r.rotation.x = Math.PI / 2; r.position.y = y; g.add(r); }
-      top = 3.4;
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.72, height, 24), stdMat(0xd8d1c4, { rough: 0.2, metal: 0.05 })); p.position.y = height / 2; g.add(p);
+      for (const [y, hh] of [[0.15, 0.3], [height - 0.15, 0.3]]) { const r = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, hh, 24), stdMat(0xb8ad9c, { rough: 0.3 })); r.position.y = y; g.add(r); }
+      top = height;
       break;
     }
   }
   g.userData.h = top;
   return g;
 }
+
+function shadeHex(c, f) { const k = new THREE.Color(c); k.multiplyScalar(f); return k.getHex(); }

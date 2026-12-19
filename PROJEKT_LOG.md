@@ -39,7 +39,7 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
 | Fähigkeit 1 / 2 | RB / LB | E / Q |
 | Springen / Doppelsprung mit Flip / Wandsprung | A | Leertaste |
 | Dash (gehalten am Boden = Rutschen) | B | Shift |
-| Nahkampf / Flugtritt in der Luft | R3 | V |
+| Nahkampf-Kombo (5 Schläge, mehrmals drücken) / Flugtritt in der Luft | R3 (mit Fäusten auch RT) | V (mit Fäusten auch LMB) |
 | Zeitlupe (Fokus) | L3 | C / mittlere Maustaste |
 | Aufheben / Wiederbeleben (halten) | X | F |
 | Waffe wechseln | Y | R / Mausrad |
@@ -72,3 +72,14 @@ Anzugträger (Nahkampf) · Security (schießt) ab St. 9 · Praktikant (Bomber, e
   - Leistung: Phong- statt PBR-Materialien, kein MSAA, Bloom in halber Auflösung, Himmel nur wo sichtbar, automatische Auflösungsanpassung (Ziel ≥ 50 FPS). Gemessen auf Intel UHD (integriert): vorher ~35 FPS, mit den Änderungen ~57 FPS bei fester Auflösung (Test mit sichtbarem Fenster).
   - Getestet (Browser, Solo + Online mit 2 Tabs): Sprung/Flip/Dash/Rutschen/Wandlauf, Zeitlupe inkl. Synchronisation zum Partner, Flip wird beim Partner abgespielt, Schießen/Kills/Ausgang, Stockwerke 7/4/1/0 mit allen Gegnertypen ohne Fehler.
   - Nicht getestet: echter Controller, Spielgefühl der Bewegung über längere Zeit (Werte in src/config.js → MOVE anpassbar).
+
+- 2026-12-19: **Look entschärft, Räume höher, Nahkampf-Kombos, neue Sounds** (Wunsch: Matrix-Look war zu übertrieben, Räume zu niedrig, unsichtbare Barrieren über den Wänden, Sounds zu künstlich).
+  - Entscheidungen (per Rückfrage): Stimmung „film-realistisch, dezent“, HUD „schlicht und modern“, Sounds „bessere Klangsynthese“ (keine Dateien).
+  - Räume: Höhe 6,2 m (vorher 3,4 m), Wände gehen bis zur Decke → keine unsichtbaren Barrieren mehr. Rasterdecke mit Leuchtpaneelen, raumhohe Fenster an der Fassade. Spieler und Kamera bleiben unter der Decke.
+  - Böden/Wände prozedural: Holzdielen (Penthouse), Teppichfliesen (Büro), weiße Fliesen (Labor), Doppelboden (Serverraum), Marmor (Lobby). Möbel realistisch (Schreibtisch mit Stuhl, Kartons, Laborschrank, Serverschrank, Sofa, Liege). Ausgang = Treppe mit Warnstreifen und Notausgang-Schild.
+  - Nachbearbeitung: nur noch leichter kühl-grüner Filmstich, schwaches Glühen, Vignette; kein Code-Regen, keine Scanlines. Tageshimmel, Stadt bei Tag. Figuren unverändert.
+  - Wandlauf: länger (1,5 s) und steigt höher (bis knapp unter die Decke).
+  - Nahkampf-Kombo am Boden: Gerade links → Gerade rechts → Ellbogen → Drehtritt → Doppel-Handballen (Finisher). Automatisches Ausrichten und Vorstoß zum nächsten Gegner, Trefferstopp, Schockwellen-Ringe, Speedlines, Nachbilder; Finisher mit kurzem Zeitlupen-Puls. Flugtritt prallt bei Treffer ab und erlaubt weitere Luftangriffe. Online synchronisiert (Nachricht `combo`, Effekte über `fx`/`shock`). Werte in src/config.js → COMBO.
+  - Sounds: Raumhall (erzeugte Impulsantwort), Schüsse mehrschichtig (Knall, Körper, Druckwelle, Nachhall), Schläge, Luftzug, Schritte, Landungen, Kugel-Vorbeiflug; keine Piepser mehr im Kampf.
+  - Getestet im Browser: alle 5 Raumthemen optisch, Wandlauf (über 12 m an der Wand), Kombo-Posen, Fäuste-Kombo besiegt alle Gegner auf St. 9/6/3 ohne Fehler, alle 33 Sound-Aufrufe ohne Fehler, Online: Kombo + Schaden des Gasts kommen beim Host an.
+  - Nicht getestet: echter Controller, Klang mit Kopfhörern (Fenster war im Hintergrund), Bildrate der neuen Räume bei sichtbarem Fenster.

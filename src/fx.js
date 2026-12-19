@@ -8,15 +8,13 @@ function wordTexture(word, color, box) {
   const c = document.createElement('canvas');
   c.width = 320; c.height = 96;
   const g = c.getContext('2d');
-  g.font = `52px ${FONT}`;
+  g.font = `600 54px ${FONT}`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   if (box) {
     const w = Math.min(310, g.measureText(word).width + 30);
-    g.fillStyle = 'rgba(0,12,4,0.78)'; g.fillRect(160 - w / 2, 14, w, 68);
-    g.strokeStyle = box; g.lineWidth = 3; g.strokeRect(160 - w / 2, 14, w, 68);
+    g.fillStyle = box; g.globalAlpha = 0.85; g.fillRect(160 - w / 2, 14, w, 68); g.globalAlpha = 1;
   }
-  g.lineWidth = 6; g.strokeStyle = 'rgba(0,10,3,0.9)'; g.strokeText(word, 160, 50);
-  g.shadowColor = color; g.shadowBlur = 16;
+  if (!box) { g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.strokeText(word, 160, 50); }
   g.fillStyle = color; g.fillText(word, 160, 50);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
@@ -40,6 +38,14 @@ const flashTex = (() => {
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 })();
 const ringGeo = new THREE.RingGeometry(0.85, 1, 40);
+const puffTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(200,195,185,0.9)'); grd.addColorStop(0.6, 'rgba(170,165,155,0.35)'); grd.addColorStop(1, 'rgba(150,145,140,0)');
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
 const rippleGeo = new THREE.RingGeometry(0.7, 1, 28);
 
 export class FX {
@@ -55,7 +61,7 @@ export class FX {
     this.items.push({ obj, life, max: life, update });
   }
 
-  text(word, x, y, z, { color = '#7dffb0', box = null, scale = 1.2, life = 0.8, rise = 1.4 } = {}) {
+  text(word, x, y, z, { color = '#ffffff', box = null, scale = 1.2, life = 0.8, rise = 1.4 } = {}) {
     const mat = new THREE.SpriteMaterial({ map: wordTexture(word, color, box), transparent: true, depthTest: false });
     const s = new THREE.Sprite(mat);
     s.position.set(x + (Math.random() - 0.5) * 0.6, y, z + (Math.random() - 0.5) * 0.6);
@@ -65,12 +71,11 @@ export class FX {
       const pop = t < 0.1 ? t / 0.1 : 1;
       s.scale.set(3.3 * scale * pop, scale * pop, 1);
       s.position.y += rise * dt;
-      // kurzes digitales Flackern am Anfang und Ende
-      mat.opacity = t < 0.12 ? (Math.random() < 0.5 ? 0.3 : 1) : t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1;
+      mat.opacity = t > 0.7 ? 1 - (t - 0.7) / 0.3 : 1;
     });
   }
 
-  number(n, x, y, z, color = '#d6ffe3') {
+  number(n, x, y, z, color = '#ffffff') {
     this.text(String(Math.round(n)), x, y, z, { color, scale: 0.6, life: 0.55, rise: 1.8 });
   }
 
@@ -107,16 +112,55 @@ export class FX {
     }
   }
 
-  // Zerfall in grüne Datenwürfel (Gegner besiegt)
+  // Gegner besiegt: Staubwolke am Boden
   derez(x, z, h = 1.8) {
-    const mat = basic(0x3dff7a);
-    for (let i = 0; i < 18; i++) {
-      const m = new THREE.Mesh(sparkGeo, mat);
-      m.position.set(x + (Math.random() - 0.5) * 0.6, Math.random() * h, z + (Math.random() - 0.5) * 0.6);
-      const v = new THREE.Vector3((Math.random() - 0.5) * 1.5, 1 + Math.random() * 2.5, (Math.random() - 0.5) * 1.5);
-      this.add(m, 0.6 + Math.random() * 0.4, (it, dt) => {
-        m.position.addScaledVector(v, dt);
-        m.scale.setScalar(1.6 * it.life / it.max);
+    for (let i = 0; i < 6; i++) this.puff(x + (Math.random() - 0.5) * 0.8, 0.2 + Math.random() * h * 0.4, z + (Math.random() - 0.5) * 0.8, 1.4, 0.7);
+  }
+
+  // Staub-/Rauchwölkchen (Einschläge, Landungen)
+  puff(x, y, z, size = 0.5, life = 0.45) {
+    const mat = new THREE.SpriteMaterial({ map: puffTex, transparent: true, depthWrite: false, opacity: 0.55 });
+    const s = new THREE.Sprite(mat);
+    s.position.set(x, y, z);
+    const vy = 0.4 + Math.random() * 0.5;
+    this.add(s, life, (it, dt) => {
+      const t = 1 - it.life / it.max;
+      s.scale.setScalar(size * (0.4 + t));
+      s.position.y += vy * dt;
+      mat.opacity = 0.55 * (1 - t);
+    });
+  }
+
+  // Schockwelle eines Nahkampftreffers: Ring in Schlagrichtung, Lichtblitz, Speedlines
+  shock(x, y, z, dx, dz, s = 1) {
+    const yaw = Math.atan2(dx, dz);
+    for (let k = 0; k < (s > 1 ? 2 : 1); k++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xd9efff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+      const r = new THREE.Mesh(ringGeo, mat);
+      r.position.set(x + dx * 0.25 * k, y, z + dz * 0.25 * k);
+      r.rotation.y = yaw;
+      const life = 0.22 + k * 0.08;
+      this.add(r, life, (it) => {
+        const t = 1 - it.life / it.max;
+        r.scale.setScalar((0.2 + t * 1.3) * s);
+        r.position.x += dx * 0.06 * s; r.position.z += dz * 0.06 * s;
+        mat.opacity = 0.85 * (1 - t);
+        if (it.life <= 0) mat.dispose();
+      });
+    }
+    this.flash(new THREE.Vector3(x, y, z), 0.5 * s);
+    const n = Math.round(3 + s * 3);
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(unitBox, basic(0xeaf6ff));
+      const ox = (Math.random() - 0.5) * 0.7 * s, oy = (Math.random() - 0.5) * 0.7 * s;
+      const len = 0.5 + Math.random() * 0.8 * s;
+      m.position.set(x - dz * ox, y + oy, z + dx * ox);
+      m.rotation.y = yaw;
+      m.scale.set(0.02, 0.02, len);
+      const sp = 9 + Math.random() * 8;
+      this.add(m, 0.12 + Math.random() * 0.08, (it, dt) => {
+        m.position.x += dx * sp * dt; m.position.z += dz * sp * dt;
+        m.scale.z = len * (it.life / it.max);
       });
     }
   }
@@ -171,8 +215,8 @@ export class FX {
     });
   }
 
-  dust(x, z, color = 0x7dffb0) {
-    this.ring(x, z, 1.6, color, 0.06);
+  dust(x, z) {
+    for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; this.puff(x + Math.cos(a) * 0.5, 0.15, z + Math.sin(a) * 0.5, 0.9, 0.5); }
   }
 
   // Nachbild einer Figur (Dash, Flip, Zeitlupe)

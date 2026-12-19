@@ -7,14 +7,14 @@ import { CLASSES, WORLD } from './config.js';
 import { sfx, unlockAudio } from './audio.js';
 import { makeCity, makeTower } from './city.js';
 import { makePlayerModel, animateHumanoid, setGun } from './models.js';
-import { MatrixRenderer, setupScene } from './render.js';
+import { GameRenderer, setupScene } from './render.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
-const view = new MatrixRenderer(renderer);
+const view = new GameRenderer(renderer);
 
 const input = new Input(canvas);
 const hud = new Hud();
@@ -246,9 +246,9 @@ function showEnd(stats) {
   input.lockEnabled = false;
   if (document.pointerLockElement) document.exitPointerLock();
   const m = Math.floor(stats.time / 60), s = stats.time % 60;
-  $('end-title').textContent = 'SYSTEM VERLASSEN';
+  $('end-title').textContent = 'RAUS AUS DEM TOWER';
   $('end-stats').innerHTML = `<div><span>Zeit</span><b>${m}:${String(s).padStart(2, '0')} min</b></div>` +
-    stats.kills.map((k) => `<div><span>P${k.id + 1} ${k.cls}</span><b>${k.kills} gelöscht</b></div>`).join('');
+    stats.kills.map((k) => `<div><span>P${k.id + 1} ${k.cls}</span><b>${k.kills} besiegt</b></div>`).join('');
   $('btn-end-lobby').classList.toggle('hidden', mode === 'client');
   showScreen('end');
 }
@@ -335,7 +335,7 @@ function frame(now) {
 // Einladungslink ?join=CODE
 const params = new URLSearchParams(location.search);
 const joinCode = params.get('join');
-document.fonts?.load('40px "Share Tech Mono"').finally(() => {
+document.fonts?.load('600 40px "Barlow Condensed"').finally(() => {
   if (joinCode) { mode = 'client'; showScreen('join'); $('join-code').value = joinCode.toUpperCase(); connectTo(joinCode); }
   else showScreen('main');
 });

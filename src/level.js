@@ -241,21 +241,27 @@ export class Level {
 
   // ---------- Darstellung ----------
   build(rng) {
-    const th = this.theme, G = GRID, g = this.group;
+    const th = this.theme, G = GRID, g = this.group, W = G * CELL;
     this.obstH = new Float32Array(G * G);
-    const ft = makeFloorTexture(th);
-    const floorMat = stdMat(0xffffff, { map: ft.map, emissive: 0xffffff, emissiveMap: ft.glow, emissiveIntensity: 0.9, rough: 0.15, metal: 0.4 });
-    const fl = new THREE.Mesh(new THREE.PlaneGeometry(G * CELL, G * CELL), floorMat);
-    fl.rotation.x = -Math.PI / 2; fl.position.set((G * CELL) / 2, 0, (G * CELL) / 2);
+    // Boden
+    const floorMat = stdMat(0xffffff, { map: makeFloorTexture(th), rough: th.floorType === 'carpet' ? 0.95 : th.floorType === 'marble' ? 0.12 : 0.4, metal: 0.05 });
+    const fl = new THREE.Mesh(new THREE.PlaneGeometry(W, W), floorMat);
+    fl.rotation.x = -Math.PI / 2; fl.position.set(W / 2, 0, W / 2);
     g.add(fl);
+    // Decke mit Rasterplatten
+    const ceilMat = new THREE.MeshLambertMaterial({ map: makeCeilingTexture(th), emissive: th.ceil, emissiveIntensity: 0.55 });
+    const ce = new THREE.Mesh(new THREE.PlaneGeometry(W, W), ceilMat);
+    ce.rotation.x = Math.PI / 2; ce.position.set(W / 2, WALL_H, W / 2);
+    g.add(ce);
 
-    const walls = [], borders = [], obst = [], pillars = [];
+    const walls = [], borders = [], obst = [], pillars = [], lights = [];
     for (let z = 0; z < G; z++) for (let x = 0; x < G; x++) {
       const v = this.cell(x, z);
       if (v === WALL) walls.push([x, z]);
       else if (v === BORDER) borders.push([x, z]);
       else if (v === OBST) obst.push([x, z]);
       else if (v === PILLAR) pillars.push([x, z]);
+      if (x % 3 === 1 && z % 3 === 1 && x > 0 && z > 0 && x < G - 1 && z < G - 1 && v !== WALL) lights.push([x, z]);
     }
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pos = new THREE.Vector3();
     const inst = (geo, mat, list, y, scale = [1, 1, 1]) => {
@@ -266,22 +272,24 @@ export class Level {
       g.add(im);
       return im;
     };
-    const wallGeo = new THREE.BoxGeometry(CELL, WALL_H, CELL);
-    const wallMat = stdMat(0xffffff, { map: makeWallTexture(th.wall), rough: 0.3, metal: 0.45 });
-    inst(wallGeo, wallMat, walls, WALL_H / 2);
-    const trimMat = new THREE.MeshBasicMaterial({ color: th.trim });
-    inst(new THREE.BoxGeometry(CELL * 1.01, 0.05, CELL * 1.01), trimMat, walls, WALL_H - 0.25);
-    inst(new THREE.BoxGeometry(CELL * 1.01, 0.04, CELL * 1.01), trimMat, walls, 0.2);
-    inst(new THREE.BoxGeometry(CELL, 0.1, CELL), stdMat(0x050505, { rough: 0.2, metal: 0.6 }), walls, WALL_H + 0.05);
+    // Innenwände: vom Boden bis zur Decke, mit Sockelleiste
+    inst(new THREE.BoxGeometry(CELL, WALL_H, CELL), stdMat(0xffffff, { map: makeWallTexture(th), rough: 0.85, metal: 0 }), walls, WALL_H / 2);
+    const baseMat = stdMat(th.base, { rough: 0.5, metal: 0.1 });
+    inst(new THREE.BoxGeometry(CELL + 0.03, 0.12, CELL + 0.03), baseMat, walls, 0.06);
 
-    const lowGeo = new THREE.BoxGeometry(CELL, 0.9, CELL);
-    inst(lowGeo, stdMat(darken(th.wall, 0.7), { rough: 0.25, metal: 0.5 }), borders, 0.45);
-    const glassH = WALL_H - 1.2;
-    const glassMat = stdMat(0x0a2a18, { transparent: true, opacity: 0.3, rough: 0.05, metal: 0.9, depthWrite: false });
-    inst(new THREE.BoxGeometry(CELL, glassH, CELL), glassMat, borders, 0.9 + glassH / 2);
-    inst(new THREE.BoxGeometry(CELL, 0.06, CELL), trimMat, borders, 0.93);
-    inst(new THREE.BoxGeometry(CELL, 0.3, CELL), stdMat(0x0a0a0a, { rough: 0.2, metal: 0.6 }), borders, WALL_H - 0.15);
-    inst(new THREE.BoxGeometry(0.12, glassH, 0.12), stdMat(0x0a0a0a, { rough: 0.2, metal: 0.7 }), borders, 0.9 + glassH / 2);
+    // Außenfassade: raumhohe Fenster, Brüstung, Pfosten
+    const sillH = 0.55, glassH = WALL_H - sillH - 0.25;
+    inst(new THREE.BoxGeometry(CELL, sillH, CELL), stdMat(darken(th.wall, 0.8), { rough: 0.7, metal: 0.05 }), borders, sillH / 2);
+    inst(new THREE.BoxGeometry(CELL, 0.25, CELL), stdMat(darken(th.wall, 0.85), { rough: 0.7, metal: 0.05 }), borders, WALL_H - 0.125);
+    const glassMat = stdMat(0x9fb6bf, { transparent: true, opacity: 0.16, rough: 0.05, metal: 0.6, depthWrite: false });
+    inst(new THREE.BoxGeometry(CELL, glassH, CELL), glassMat, borders, sillH + glassH / 2);
+    const frameMat = stdMat(0x3a3e42, { rough: 0.35, metal: 0.7 });
+    inst(new THREE.BoxGeometry(0.1, glassH, 0.1), frameMat, borders, sillH + glassH / 2);
+    inst(new THREE.BoxGeometry(CELL + 0.02, 0.06, CELL + 0.02), frameMat, borders, sillH + 0.03);
+
+    // Deckenleuchten (leuchtende Paneele)
+    const lampMat = new THREE.MeshBasicMaterial({ color: th.light });
+    inst(new THREE.BoxGeometry(1.25, 0.04, 0.62), lampMat, lights, WALL_H - 0.02);
 
     for (const [x, z] of obst) {
       const d = makeDeco(rng.pick(th.deco), rng);
@@ -291,7 +299,7 @@ export class Level {
       g.add(d);
     }
     for (const [x, z] of pillars) {
-      const d = makeDeco('pillar', rng);
+      const d = makeDeco('pillar', rng, WALL_H);
       d.position.set((x + 0.5) * CELL, 0, (z + 0.5) * CELL);
       g.add(d);
     }
@@ -302,32 +310,28 @@ export class Level {
       g.add(pod);
     }
 
-    // Ausgang / Treppe
+    // Ausgang: Treppenhaus mit Bodenmarkierung und Notausgangs-Schild
     const ex = new THREE.Group();
     ex.position.set(this.exit.x, 0, this.exit.z);
-    this.padMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.4, depthWrite: false });
-    const pad = new THREE.Mesh(new THREE.RingGeometry(2.1, 2.4, 48), this.padMat);
-    pad.rotation.x = -Math.PI / 2; pad.position.y = 0.03; ex.add(pad);
-    this.beamMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a, transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.4, 5, 32, 1, true), this.beamMat);
-    beam.position.y = 2.5; ex.add(beam);
-    const steps = new THREE.Group();
-    for (let i = 0; i < 4; i++) {
-      const st = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.05, 0.45), stdMat(0x0a0a0a, { rough: 0.2, metal: 0.6 }));
-      st.position.set(0, 0.03 + i * 0.001, -0.7 + i * 0.47); steps.add(st);
-    }
-    ex.add(steps);
+    const stairs = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 3.2), new THREE.MeshBasicMaterial({ map: makeStairsTexture() }));
+    stairs.rotation.x = -Math.PI / 2; stairs.position.y = 0.012; ex.add(stairs);
+    this.padMat = new THREE.MeshBasicMaterial({ color: 0xd23b3b, transparent: true, opacity: 0.85, depthWrite: false });
+    const pad = new THREE.Mesh(new THREE.RingGeometry(2.05, 2.25, 4, 1), this.padMat);
+    pad.rotation.x = -Math.PI / 2; pad.rotation.z = Math.PI / 4; pad.position.y = 0.02; ex.add(pad);
+    this.beamMat = new THREE.MeshBasicMaterial({ color: 0xd23b3b, transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.3, WALL_H, 4, 1, true), this.beamMat);
+    beam.rotation.y = Math.PI / 4; beam.position.y = WALL_H / 2; ex.add(beam);
     this.signs = [
-      makeTextSprite(this.floor === 0 ? 'AUSGANG [GESPERRT]' : 'EXIT ▼ [GESPERRT]', { color: '#ff5a5a', bg: 'rgba(20,0,0,0.75)', size: 1.3 }),
-      makeTextSprite(this.floor === 0 ? 'AUSGANG' : 'EXIT ▼', { color: '#7dffb0', bg: 'rgba(0,20,8,0.75)', size: 1.5 }),
+      makeTextSprite(this.floor === 0 ? 'AUSGANG – GESPERRT' : 'TREPPE – GESPERRT', { color: '#ffffff', bg: 'rgba(170,30,30,0.92)', size: 1.1 }),
+      makeTextSprite(this.floor === 0 ? 'AUSGANG ►' : 'TREPPE ▼', { color: '#ffffff', bg: 'rgba(20,140,70,0.95)', size: 1.3 }),
     ];
-    for (const s of this.signs) { s.position.y = 3.6; ex.add(s); }
+    for (const sg of this.signs) { sg.position.y = 3.4; ex.add(sg); }
     g.add(ex);
     this.exitGroup = ex;
   }
 
   setExitOpen(open) {
-    const c = open ? 0x00ff66 : 0xff2a2a;
+    const c = open ? 0x2fbf62 : 0xd23b3b;
     this.padMat.color.setHex(c);
     this.beamMat.color.setHex(c);
     this.signs[0].visible = !open; this.signs[1].visible = open;
@@ -375,37 +379,125 @@ function canvasTex(draw, w = 256, h = 256, repeat = null) {
   return tex;
 }
 
-// Dunkle, glänzende Fliesen + leuchtendes Gitter (als Emissive-Map)
-function makeFloorTexture(th) {
-  const base = new THREE.Color(th.floor);
-  const map = canvasTex((g) => {
-    g.fillStyle = '#' + base.getHexString(); g.fillRect(0, 0, 256, 256);
-    const l = base.clone().lerp(new THREE.Color(0xffffff), 0.04);
-    g.fillStyle = '#' + l.getHexString(); g.fillRect(4, 4, 120, 120); g.fillRect(132, 132, 120, 120);
-    g.strokeStyle = '#000'; g.lineWidth = 3;
-    g.strokeRect(0, 0, 256, 256); g.strokeRect(0, 0, 128, 128); g.strokeRect(128, 128, 128, 128);
-  }, 256, 256, [GRID / 2, GRID / 2]);
-  const glowTex = canvasTex((g) => {
-    g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
-    g.strokeStyle = th.grid; g.lineWidth = 2;
-    g.strokeRect(1, 1, 254, 254);
-    g.fillStyle = th.grid;
-    for (const [x, y] of [[0, 0], [128, 0], [0, 128], [128, 128]]) g.fillRect(x - 3, y - 3, 6, 6);
-  }, 256, 256, [GRID / 2, GRID / 2]);
-  return { map, glow: glowTex };
+// ---------- Texturen (prozedural, realistisch) ----------
+const hex = (c) => '#' + new THREE.Color(c).getHexString();
+function shade(c, f) { const k = new THREE.Color(c); k.multiplyScalar(f); return '#' + k.getHexString(); }
+function speckle(g, w, h, n, alpha, light = true) {
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = light ? `rgba(255,255,255,${Math.random() * alpha})` : `rgba(0,0,0,${Math.random() * alpha})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
 }
 
-// Wandpaneele mit Fugen
-function makeWallTexture(color) {
-  const base = new THREE.Color(color);
+// Eine Textur deckt 4 m x 4 m ab
+function makeFloorTexture(th) {
+  const S = 512, rep = (GRID * CELL) / 4;
+  const c = th.floor;
   return canvasTex((g) => {
-    g.fillStyle = '#' + base.getHexString(); g.fillRect(0, 0, 128, 256);
-    const d = base.clone().multiplyScalar(0.55);
-    g.strokeStyle = '#' + d.getHexString(); g.lineWidth = 3;
-    for (let y = 0; y <= 256; y += 64) { g.beginPath(); g.moveTo(0, y); g.lineTo(128, y); g.stroke(); }
-    g.beginPath(); g.moveTo(64, 0); g.lineTo(64, 256); g.stroke();
-    const l = base.clone().lerp(new THREE.Color(0xffffff), 0.06);
-    g.fillStyle = '#' + l.getHexString();
-    for (let y = 4; y < 256; y += 64) { g.fillRect(4, y, 56, 2); g.fillRect(68, y, 56, 2); }
-  }, 128, 256);
+    g.fillStyle = hex(c); g.fillRect(0, 0, S, S);
+    switch (th.floorType) {
+      case 'wood': {
+        const rows = 16, rh = S / rows;
+        for (let r = 0; r < rows; r++) {
+          let x = -Math.random() * 200;
+          while (x < S) {
+            const len = 140 + Math.random() * 180;
+            g.fillStyle = shade(c, 0.82 + Math.random() * 0.3); g.fillRect(x, r * rh, len, rh);
+            for (let k = 0; k < 6; k++) { g.fillStyle = `rgba(40,20,5,${0.05 + Math.random() * 0.08})`; g.fillRect(x, r * rh + Math.random() * rh, len, 1); }
+            g.fillStyle = 'rgba(20,10,0,0.55)'; g.fillRect(x, r * rh, 2, rh);
+            x += len;
+          }
+          g.fillStyle = 'rgba(20,10,0,0.5)'; g.fillRect(0, r * rh, S, 1.5);
+        }
+        break;
+      }
+      case 'carpet': {
+        speckle(g, S, S, 26000, 0.09, true); speckle(g, S, S, 26000, 0.12, false);
+        const t = S / 8;
+        for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { g.fillStyle = (i + j) % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.035)'; g.fillRect(i * t, j * t, t, t); }
+        g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 1;
+        for (let i = 0; i <= 8; i++) { g.beginPath(); g.moveTo(i * t, 0); g.lineTo(i * t, S); g.moveTo(0, i * t); g.lineTo(S, i * t); g.stroke(); }
+        break;
+      }
+      case 'tile': case 'raised': {
+        const n = th.floorType === 'tile' ? 8 : 6, t = S / n;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          g.fillStyle = shade(c, 0.95 + Math.random() * 0.08); g.fillRect(i * t, j * t, t, t);
+          if (th.floorType === 'raised' && Math.random() < 0.2) { // gelochte Lüftungsplatte
+            g.fillStyle = 'rgba(0,0,0,0.35)';
+            for (let a = 6; a < t - 4; a += 7) for (let b = 6; b < t - 4; b += 7) g.fillRect(i * t + a, j * t + b, 2.5, 2.5);
+          }
+        }
+        speckle(g, S, S, 6000, 0.06, false);
+        g.strokeStyle = th.floorType === 'tile' ? 'rgba(80,85,85,0.6)' : 'rgba(20,22,24,0.7)'; g.lineWidth = th.floorType === 'tile' ? 2 : 3;
+        for (let i = 0; i <= n; i++) { g.beginPath(); g.moveTo(i * t, 0); g.lineTo(i * t, S); g.moveTo(0, i * t); g.lineTo(S, i * t); g.stroke(); }
+        break;
+      }
+      case 'marble': {
+        const n = 4, t = S / n;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          g.fillStyle = shade(c, 0.94 + Math.random() * 0.1); g.fillRect(i * t, j * t, t, t);
+          for (let v = 0; v < 3; v++) {
+            g.strokeStyle = `rgba(90,80,70,${0.1 + Math.random() * 0.15})`; g.lineWidth = 0.6 + Math.random() * 1.2;
+            g.beginPath(); let x = i * t + Math.random() * t, y = j * t;
+            g.moveTo(x, y);
+            for (let k = 0; k < 8; k++) { x += (Math.random() - 0.45) * 30; y += t / 8; g.lineTo(Math.max(i * t, Math.min(i * t + t, x)), y); }
+            g.stroke();
+          }
+        }
+        g.strokeStyle = 'rgba(60,55,50,0.35)'; g.lineWidth = 1.5;
+        for (let i = 0; i <= n; i++) { g.beginPath(); g.moveTo(i * t, 0); g.lineTo(i * t, S); g.moveTo(0, i * t); g.lineTo(S, i * t); g.stroke(); }
+        break;
+      }
+    }
+  }, S, S, [rep, rep]);
+}
+
+// Verputzte Wand (bzw. Metallpaneele im Serverraum), eine Textur pro Wandseite 2 m x Raumhöhe
+function makeWallTexture(th) {
+  const c = th.wall;
+  return canvasTex((g, w, h) => {
+    g.fillStyle = hex(c); g.fillRect(0, 0, w, h);
+    speckle(g, w, h, 5000, 0.05, true); speckle(g, w, h, 5000, 0.06, false);
+    // leichter Verlauf: oben heller (Deckenlicht), unten dunkler
+    const grd = g.createLinearGradient(0, 0, 0, h);
+    grd.addColorStop(0, 'rgba(255,255,255,0.10)'); grd.addColorStop(0.7, 'rgba(0,0,0,0)'); grd.addColorStop(1, 'rgba(0,0,0,0.14)');
+    g.fillStyle = grd; g.fillRect(0, 0, w, h);
+    if (th.floorType === 'raised') {
+      g.strokeStyle = 'rgba(30,34,38,0.55)'; g.lineWidth = 2;
+      for (let y = 0; y <= h; y += h / 6) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+      g.beginPath(); g.moveTo(w / 2, 0); g.lineTo(w / 2, h); g.stroke();
+    } else if (th.floorType === 'marble') {
+      g.strokeStyle = 'rgba(70,60,50,0.3)'; g.lineWidth = 1.5;
+      for (let y = 0; y <= h; y += h / 5) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+    }
+  }, 128, 384);
+}
+
+// Rasterdecke 60 cm
+function makeCeilingTexture(th) {
+  const S = 256, rep = (GRID * CELL) / 2.4;
+  return canvasTex((g) => {
+    g.fillStyle = hex(th.ceil); g.fillRect(0, 0, S, S);
+    speckle(g, S, S, 9000, 0.05, false);
+    g.strokeStyle = 'rgba(120,125,130,0.55)'; g.lineWidth = 2;
+    for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * 64, 0); g.lineTo(i * 64, S); g.moveTo(0, i * 64); g.lineTo(S, i * 64); g.stroke(); }
+  }, S, S, [rep, rep]);
+}
+
+// Draufsicht auf eine Treppe nach unten
+function makeStairsTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  for (let i = 0; i < 10; i++) {
+    const v = 150 - i * 13;
+    g.fillStyle = `rgb(${v},${v + 2},${v + 4})`; g.fillRect(16, 16 + i * 22.4, 224, 22.4);
+    g.fillStyle = 'rgba(255,210,60,0.8)'; g.fillRect(16, 16 + i * 22.4, 224, 3);
+  }
+  // Warnstreifen am Rand
+  g.save(); g.beginPath(); g.rect(0, 0, 256, 256); g.rect(16, 16, 224, 224); g.clip('evenodd');
+  for (let k = -256; k < 512; k += 24) { g.fillStyle = (k / 24) % 2 ? '#1b1b1b' : '#f2c230'; g.beginPath(); g.moveTo(k, 0); g.lineTo(k + 12, 0); g.lineTo(k + 268, 256); g.lineTo(k + 256, 256); g.fill(); }
+  g.restore();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
 }

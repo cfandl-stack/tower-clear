@@ -164,7 +164,7 @@ export function enemyAI(e, g, dt) {
     case 'bomber': {
       if (dist < 1.9) {
         e.state = 'fuse'; e.timer = 0.55;
-        g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'ÜBERLAST', c: '#ff5a5a' });
+        g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'ACHTUNG!', c: '#ff5a5a' });
         break;
       }
       [mx, mz] = g.pathDir(e, tgt, los, dist, dx, dz);
@@ -202,7 +202,7 @@ function bossAI(e, g, dt, tgt, dist, dx, dz, los) {
       if (g.isTargetable(p) && g.reach(p, 1.6) && !e.hitSet.has(p.id) && Math.hypot(p.x - e.x, p.z - e.z) < e.r + 0.7) {
         e.hitSet.add(p.id);
         g.hurtPlayer(p, e.dmg * 2.2, e.x, e.z);
-        g.fxAll({ k: 'text', x: p.x, z: p.z, w: 'CRASH', c: '#ff8080' });
+        g.fxAll({ k: 'text', x: p.x, z: p.z, w: 'RUMMS', c: '#ff8080' });
       }
     }
     if (e.timer <= 0) { e.state = 'move'; e.phaseT = 1.5 * rm; }
@@ -234,7 +234,7 @@ function bossAI(e, g, dt, tgt, dist, dx, dz, los) {
     const r = Math.random();
     if (r < 0.35) { e.state = 'ring'; e.burst = enraged ? 4 : 3; e.timer = 0.3; }
     else if (r < 0.7 && los) { e.state = 'spray'; e.burst = enraged ? 16 : 10; e.timer = 0.3; }
-    else { e.state = 'chargeWind'; e.timer = 0.9; g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'sudo rm -rf', c: '#ff8080' }); }
+    else { e.state = 'chargeWind'; e.timer = 0.9; g.fxAll({ k: 'text', x: e.x, z: e.z, w: 'ANLAUF!', c: '#ff8080' }); }
     return [0, 0, [dx, dz]];
   }
   if (dist > 7) { const p = g.pathDir(e, tgt, los, dist, dx, dz); return [p[0], p[1], null, 3.2]; }

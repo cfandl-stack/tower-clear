@@ -1,4 +1,4 @@
-import { CLASSES, WEAPONS, MOVE, r2, lerpAngle } from './config.js';
+import { CLASSES, WEAPONS, MOVE, COMBO, r2, lerpAngle } from './config.js';
 import { makePlayerModel, animateHumanoid, setGun, makeTextSprite, setFlash } from './models.js';
 
 // Animations-Bits fürs Netz
@@ -18,6 +18,8 @@ export class Player {
     this.wall = 0; this.wallN = [0, 0]; this.wallT = 0; this.wallCd = 0;
     this.flipT = 0; this.flipType = 0; this.flipId = 0;
     this.kickT = 0; this.flyKick = false; this.kickHit = null;
+    this.comboStep = -1; this.comboT = 0; this.comboLast = -1; this.comboWindow = 0; this.comboQueued = false;
+    this.comboDir = [0, 1]; this.comboSpeed = 0; this.comboHit = false;
     this.focus = 40;
     this.maxHp = this.cls.hp; this.hp = this.maxHp; this.armor = 0;
     this.weapons = ['fists']; this.ammo = {}; this.cur = 0;
@@ -31,11 +33,11 @@ export class Player {
     this.loadout = null;
     this.model = makePlayerModel(clsId, id);
     scene.add(this.model.root);
-    this.label = makeTextSprite(`P${id + 1} ${this.cls.name}`, { color: id === 0 ? '#7dffb0' : '#ffd27d', size: 0.85 });
+    this.label = makeTextSprite(`P${id + 1} ${this.cls.name}`, { color: id === 0 ? '#bfe6ff' : '#ffd9a8', size: 0.85 });
     this.label.position.y = 2.45;
     this.label.visible = !isLocal;
     this.model.root.add(this.label);
-    this.help = makeTextSprite('HILFE!', { color: '#ff6b6b', bg: 'rgba(30,0,0,0.75)', size: 1.1 });
+    this.help = makeTextSprite('HILFE!', { color: '#ffffff', bg: 'rgba(190,40,40,0.9)', size: 1.1 });
     this.help.position.y = 1.4;
     this.help.visible = false;
     this.model.root.add(this.help);
@@ -86,7 +88,13 @@ export class Player {
   }
 
   resetMotion() {
-    this.dashT = 0; this.slideT = 0; this.wall = 0; this.flipT = 0; this.kickT = 0; this.flyKick = false;
+    this.dashT = 0; this.slideT = 0; this.wall = 0; this.flipT = 0; this.kickT = 0; this.flyKick = false; this.comboStep = -1;
+  }
+
+  // Partner: Kombo-Schlag abspielen (nur Darstellung)
+  playCombo(m) {
+    if (m == null || !COMBO[m]) return;
+    this.comboStep = m; this.comboT = 0;
   }
 
   revive(frac = 0.4) {
@@ -135,6 +143,7 @@ export class Player {
     this.punchT = Math.max(0, this.punchT - dt);
     this.hurtT = Math.max(0, this.hurtT - dt);
     this.flipT = Math.max(0, this.flipT - dt);
+    if (!this.isLocal && this.comboStep >= 0) { this.comboT += dt; if (this.comboT >= COMBO[this.comboStep].dur) this.comboStep = -1; }
     const an = this.isLocal ? this.animBits() : this.an;
     const m = this.model;
     m.root.visible = !this.dead;
@@ -159,12 +168,14 @@ export class Player {
       armed: wid !== 'fists' && !this.downed, punch: this.punchT > 0, downed: this.downed,
       air: (an & AN.air) !== 0 && !(an & (AN.wallL | AN.wallR)), vy: an & AN.up ? 1 : -1, slide: (an & AN.slide) !== 0, dash,
       wall: an & AN.wallR ? 1 : an & AN.wallL ? -1 : 0, kick: (an & AN.kick) !== 0, flip, flipAxis, firing: this.firingT > 0.1,
+      combo: this.comboStep >= 0 && !this.downed ? { m: this.comboStep, t: Math.min(1, this.comboT / COMBO[this.comboStep].dur), hit: COMBO[this.comboStep].hit } : null,
     });
     // Nachbilder bei Dash, Flips und in der Zeitlupe
     this.ghostT -= dt;
-    const want = dash || (this.flipT > 0 && this.flipT < MOVE.flipT * 0.8) || (this.btGhost && this.moving) || (an & AN.slide);
+    const combo = this.comboStep >= 0;
+    const want = dash || combo || (this.flipT > 0 && this.flipT < MOVE.flipT * 0.8) || (this.btGhost && this.moving) || (an & AN.slide);
     if (want && this.ghostT <= 0 && this.onGhost && !this.dead) {
-      this.ghostT = dash ? 0.025 : this.btGhost ? 0.06 : 0.045;
+      this.ghostT = dash ? 0.025 : combo ? 0.07 : this.btGhost ? 0.06 : 0.045;
       this.onGhost(this);
     }
     this.help.visible = this.downed && !this.isLocal;
